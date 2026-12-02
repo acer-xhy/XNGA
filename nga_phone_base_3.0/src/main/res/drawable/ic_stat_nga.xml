@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    通知栏小图标（NotificationCompat.Builder.setSmallIcon）。
+
+    Android 只取这个 drawable 的 alpha 通道当遮罩，颜色本身不参与显示，所以这里
+    统一填白。图形用圆环 + X 的简化组合：桌面图标里的「NGA」三个字缩到 24dp 必然
+    糊成一团，通知栏只保留能辨认轮廓的部分。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <path
+        android:pathData="M12,2.4 a9.6,9.6 0 1,0 0,19.2 a9.6,9.6 0 1,0 0,-19.2"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9" />
+
+    <path
+        android:pathData="M8,8 L16,16 M16,8 L8,16"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="butt" />
+</vector>

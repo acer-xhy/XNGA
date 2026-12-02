@@ -105,8 +105,8 @@ android {
         // 不是 application 的 label——只改 appLabel 安装器里会变、桌面还是老名字，
         // 两个都要跟着通道走。
         manifestPlaceholders = [
-                appLabel: updateChannel == 'preview' ? 'NGA客户端开源版(测试)' : '@string/label_activity_main',
-                mainActivityLabel: updateChannel == 'preview' ? 'NGA客户端开源版(测试)' : '@string/app_name'
+                appLabel: updateChannel == 'preview' ? 'XNGA(测试)' : '@string/label_activity_main',
+                mainActivityLabel: updateChannel == 'preview' ? 'XNGA(测试)' : '@string/app_name'
         ]
 
         ndk {
@@ -146,7 +146,7 @@ android {
             // 名字一样的话在桌面上根本分不清点的是哪一个。
             // 桌面图标读的是启动 Activity 的 label，所以 mainActivityLabel 必须一起覆盖；
             // release 仍走 defaultConfig 的 @string/label_activity_main + @string/app_name。
-            manifestPlaceholders = [appLabel: 'NGA测试版', mainActivityLabel: 'NGA测试版']
+            manifestPlaceholders = [appLabel: 'XNGA测试版', mainActivityLabel: 'XNGA测试版']
         }
     }
 

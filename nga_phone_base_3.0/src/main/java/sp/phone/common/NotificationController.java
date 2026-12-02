@@ -155,12 +155,13 @@ public class NotificationController {
     private NotificationCompat.Builder buildNotification(Context context) {
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, NOTIFICATION_ID);
         builder.setLights(Color.parseColor("#fff0cd"), 2333, 0)
-                .setSmallIcon(R.drawable.nga_bg) //设置图标
                 .setWhen(System.currentTimeMillis()) //发送时间
                 .setDefaults(mConfiguration.isNotificationSoundEnabled() ? Notification.DEFAULT_ALL : Notification.DEFAULT_LIGHTS) //设置默认的提示音，振动方式，灯光
                 //打开程序后图标消失
                 .setAutoCancel(true)
-                .setSmallIcon(R.mipmap.ic_launcher_foreground);
+                // 通知栏只取 alpha 通道做遮罩，必须用单色剪影；用自适应图标前景（108dp 彩色位图）
+                // 会被裁成色块，见 drawable/ic_stat_nga.xml
+                .setSmallIcon(R.drawable.ic_stat_nga);
         return builder;
     }
 

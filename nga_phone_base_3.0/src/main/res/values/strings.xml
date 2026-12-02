@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <string name="app_name">NGA客户端</string>
+    <string name="app_name">XNGA</string>
     <string name="menu_login">登录</string>
     <string name="menu_setting">设置</string>
     <string name="menu_cache_management">缓存管理</string>
@@ -390,7 +390,7 @@
     <string name="label_activity_message_detail">短消息正文</string>
     <string name="label_activity_topic_history">浏览历史</string>
     <string name="label_activity_login">登录</string>
-    <string name="label_activity_main">NGA客户端开源版</string>
+    <string name="label_activity_main">XNGA</string>
     <string name="title_about">关于</string>
 
     <!-- error -->
