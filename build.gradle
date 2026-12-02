@@ -8,9 +8,10 @@ ext {
 //   例：1.0.0 -> 1000000；1.1.0 -> 1001000；1.1.2 -> 1001002
 // 约束：MINOR、PATCH ∈ [0, 999]；versionCode ≤ 2,100,000,000（Google Play 上限）
 // 由 versionName 自动推导，避免两处手改对不上
-// XNGA 独立仓库首发：版本线从 0.1.0 重新起算（versionCode = 1000）。
-// 与 NGA-CLIENT-VER-OPEN-SOURCE 的 1.x 不构成升级关系，装机标识也已改为
-// com.xhy.ngaclient，两者不冲突、可共存，无需关心跨包名覆盖安装。
+// 代码线来自本仓库 fork 上游 Justwen/NGA-CLIENT-VER-OPEN-SOURCE 之后维护的二次开发分支，
+// 版本在这条分支上迭代到 1.1.5；0.1.0 起仓库独立为 XNGA，版本线重新起算（versionCode = 1000）。
+// 与旧包 gov.anzong.androidnga 的 1.x 不构成升级关系，装机标识已改为 com.xhy.ngaclient，
+// 两者不冲突、可共存，无需关心跨包名覆盖安装。
 def appVersion = '0.1.0'
 
 // 仅用于本地验证「应用内更新」链路：发版前装一个低版本号、走预览通道的包，

@@ -1,4 +1,4 @@
-# NGA 客户端（二次开发分支）
+# XNGA（NGA 客户端二次开发分支）
 
 NGA 论坛的第三方 Android 客户端，基于 [Justwen/NGA-CLIENT-VER-OPEN-SOURCE](https://github.com/Justwen/NGA-CLIENT-VER-OPEN-SOURCE) 二次开发。
 
@@ -12,7 +12,7 @@ NGA 论坛的第三方 Android 客户端，基于 [Justwen/NGA-CLIENT-VER-OPEN-S
 
 ## 版本
 
-本分支独立编号，与上游的 5.1.2 明确区分。具体版本号以 [Releases](https://github.com/acer-xhy/NGA-CLIENT-VER-OPEN-SOURCE/releases) 和根 `build.gradle` 的 `appVersion` 为准，README 不跟随每次发版改动。
+本分支独立编号，与上游的 5.1.2 明确区分。`1.x` 线在本仓库迭代到 `1.1.5`；从 `0.1.0` 起仓库独立为 XNGA，版本线重新起算，装机包名同时改为 `com.xhy.ngaclient`。具体版本号以 [Releases](https://github.com/acer-xhy/XNGA/releases) 和根 `build.gradle` 的 `appVersion` 为准，README 不跟随每次发版改动。
 
 版本规则（以后发版固定按此执行）：
 
@@ -21,7 +21,7 @@ NGA 论坛的第三方 Android 客户端，基于 [Justwen/NGA-CLIENT-VER-OPEN-S
 - `MINOR`、`PATCH` 取 0–999；`versionCode` 不得超过 2,100,000,000（Google Play 上限）
 - 发版只改根 `build.gradle` 的 `appVersion` 一处，`versionCode` 自动推导，格式和范围在配置阶段校验
 
-本仓库各版本共用同一自建签名，`1.x` 内部可直接覆盖升级，无需卸载。
+`1.x` 各版本共用同一自建签名，内部可直接覆盖升级，无需卸载。`0.1.0` 起换了新包名，与 `1.x` 是两个独立应用，可以同机共存，但不能互相覆盖升级。
 
 > 历史提示：早期试制阶段曾用 `6.0.0` 编号，该包未对外发布。其 `versionCode` 高于 `1.x`，若设备上装过，需先卸载才能安装本仓库的版本。
 
@@ -74,7 +74,7 @@ NGA 论坛的第三方 Android 客户端，基于 [Justwen/NGA-CLIENT-VER-OPEN-S
 | `:lib_bu_message` | 私信 / 消息 |
 | `:lib_module_debug` | 调试入口 |
 
-包名沿用历史遗留的多个前缀（`gov.anzong.androidnga`、`sp.phone`、`com.justwen.androidnga`、`com.client.androidnga`），未做统一。
+源码包名沿用历史遗留的多个前缀（`gov.anzong.androidnga`、`sp.phone`、`com.justwen.androidnga`、`com.client.androidnga`），未做统一；装机包名（`applicationId`）从 `0.1.0` 起改为 `com.xhy.ngaclient`，与源码包名无关，启动类仍按 `gov.anzong.androidnga.activity.MainActivity` 解析。
 
 ## 构建
 
