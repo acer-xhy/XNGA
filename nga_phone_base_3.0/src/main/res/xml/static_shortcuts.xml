@@ -11,13 +11,13 @@
         <intent
             android:action="android.intent.action.MAIN"
             android:targetClass="gov.anzong.androidnga.activity.MainActivity"
-            android:targetPackage="gov.anzong.androidnga"/>
+            android:targetPackage="com.xhy.ngaclient"/>
 
         <intent
             android:action="android.intent.action.MAIN"
             android:data="https://bbs.nga.cn/thread.php?fid=-7"
             android:targetClass="gov.anzong.androidnga.activity.TopicListActivity"
-            android:targetPackage="gov.anzong.androidnga"/>
+            android:targetPackage="com.xhy.ngaclient"/>
     </shortcut>
 
     <shortcut
@@ -30,13 +30,13 @@
         <intent
             android:action="android.intent.action.MAIN"
             android:targetClass="gov.anzong.androidnga.activity.MainActivity"
-            android:targetPackage="gov.anzong.androidnga"/>
+            android:targetPackage="com.xhy.ngaclient"/>
 
         <intent
             android:action="android.intent.action.MAIN"
             android:data="https://bbs.nga.cn/thread.php?fid=7"
             android:targetClass="gov.anzong.androidnga.activity.TopicListActivity"
-            android:targetPackage="gov.anzong.androidnga"/>
+            android:targetPackage="com.xhy.ngaclient"/>
     </shortcut>
 
 </shortcuts>

@@ -23,7 +23,7 @@ env:
   # 门禁要守的就是「配置被悄悄改了」这件事，从配置读出来再和产物比，
   # 只能证明产物符合配置，证明不了配置本身是我们要的。
   # 确实要改包名 / minSdk / targetSdk 时，同步改这里和根 build.gradle。
-  EXPECTED_APPLICATION_ID: gov.anzong.androidnga
+  EXPECTED_APPLICATION_ID: com.xhy.ngaclient
   EXPECTED_MIN_SDK: '31'
   EXPECTED_TARGET_SDK: '36'
   # 默认出草稿：产物先人工装一次再 Publish。确认流程稳定后改成 'false' 即可全自动

@@ -71,7 +71,10 @@ android {
     }
 
     defaultConfig {
-        applicationId "gov.anzong.androidnga"
+        // 安装标识与代码命名空间分离：applicationId 决定装机包名，namespace 决定 R/BuildConfig
+        // 与清单相对类名的解析。XNGA 独立发版用 com.xhy.ngaclient，源码包仍留在
+        // gov.anzong.androidnga（改 namespace 要连带动 838 处引用和整棵源码目录，与装机标识无关）。
+        applicationId "com.xhy.ngaclient"
         minSdkVersion project.minSdkVersion
         targetSdkVersion project.targetSdkVersion
         resConfigs "zh", "en"
@@ -81,7 +84,7 @@ android {
 
         // 应用内更新读取的仓库路径，Release 里拼成
         // https://github.com/<UPDATE_REPO>/releases/latest/download/update.json
-        buildConfigField "String", "UPDATE_REPO", '"acer-xhy/NGA-CLIENT-VER-OPEN-SOURCE"'
+        buildConfigField "String", "UPDATE_REPO", '"acer-xhy/XNGA"'
 
         // 清单通道：stable 读 /releases/latest（只会是正式发布版），
         // preview 读固定 tag 的预发布，发版流水线每次构建都会同步过去，
