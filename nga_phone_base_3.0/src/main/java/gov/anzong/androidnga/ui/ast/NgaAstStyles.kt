@@ -83,6 +83,15 @@ internal object NgaAstStyles {
     /** ul 的浏览器默认 padding-inline-start: 40px */
     val LIST_INDENT = 40.dp
 
+    /**
+     * 相邻两张正文图之间的竖向间隔。
+     *
+     * WebView 里图片是行内元素、各自占满一行时上下是贴着的（线盒几乎不贡献额外高度），
+     * 原生这边图片是独立块，不留间隔就会糊成一条；而源文图与图之间夹的空白又会被
+     * 当成一行文字，表现成「有的贴死、有的空一大段」。统一成同一个值，看起来才是均匀的。
+     */
+    val IMAGE_GAP = 4.dp
+
     /** CSS 的 1px 边框 */
     val HAIRLINE = 1.dp
 

@@ -238,7 +238,15 @@ internal fun RenderNodes(nodes: List<NgaNode>, textStyle: TextStyle) {
     val align = LocalTextAlign.current
     val effective = if (align != null) textStyle.copy(textAlign = align) else textStyle
     Column {
-        chunks.forEach { chunk ->
+        chunks.forEachIndexed { index, chunk ->
+            // 相邻两张图之间统一留一个小间隔。源文里图与图之间可能紧挨着、也可能夹着空格，
+            // 不统一处理就会出现「一张贴一张、下一张隔一大段」（见 NgaAstStyles.IMAGE_GAP）。
+            val previous = chunks.getOrNull(index - 1)
+            if (chunk is Chunk.Block && chunk.node is NgaNode.Image &&
+                previous is Chunk.Block && previous.node is NgaNode.Image
+            ) {
+                Spacer(Modifier.height(NgaAstStyles.IMAGE_GAP))
+            }
             when (chunk) {
                 is Chunk.Inline -> {
                     val inline = buildInlineText(chunk.nodes)
@@ -288,7 +296,28 @@ private fun buildChunks(nodes: List<NgaNode>): List<Chunk> {
         }
     }
     flush(trimTrailingBreak = false)
-    return result
+    // 夹在两个块级元素之间的纯空白（空格 / 换行）在 WebView 里会被折叠掉，
+    // 这里不能让它单独渲染成一行：源文写成「图1[/img][img]图2[/img]  [img]图3」时，
+    // 中间那两个空格会撑出一条整行高度的空缝，看起来像图 2 和图 3 之间空了一大段。
+    val cleaned = ArrayList<Chunk>(result.size)
+    result.forEachIndexed { index, chunk ->
+        val betweenBlocks = index > 0 && index < result.lastIndex &&
+                result[index - 1] is Chunk.Block && result[index + 1] is Chunk.Block
+        if (betweenBlocks && chunk is Chunk.Inline && isBlankInline(chunk.nodes)) {
+            return@forEachIndexed
+        }
+        cleaned.add(chunk)
+    }
+    return cleaned
+}
+
+/** 整段只有空白（空格、换行），在 HTML 里属于可折叠、不占行的内容 */
+private fun isBlankInline(nodes: List<NgaNode>): Boolean = nodes.all { node ->
+    when (node) {
+        is NgaNode.Break -> true
+        is NgaNode.Text -> node.text.isBlank()
+        else -> false
+    }
 }
 
 /** 去掉列表项、表格单元格这类容器首尾多余的空行 */
