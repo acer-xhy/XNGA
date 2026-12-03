@@ -61,15 +61,18 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
     }
 
     /**
-     * 首次请求：__output=8 的 JSON 直出（原生数据，最快）。
-     */
-    private static final int ATTEMPT_JSON = 0;
-
-    /**
-     * 补救请求：JSON 直出被服务端截断时，改取网页（HTML），把网页数据还原成原生数据后再渲染。
+     * 取数通道，按顺序逐级兜底，前一级解析失败才走下一级：
+     *
+     * 1. [ATTEMPT_JSON]：__output=8 的 JSON 直出（原生数据、包体最小）。
+     * 2. [ATTEMPT_HTML]：同一个 read.php 的网页版，解析还原成原生数据。
+     * 3. [ATTEMPT_APP_API]：官方 App 接口，网页也解析不出来时的最后一条数据通道。
+     * 4. 内置浏览器：不在这里，由 Presenter 在三条通道都失败后按开关跳转。
+     *
      * 不做重试（截断是服务端行为，重试只会重复拿到同一段残体），也不做截断补齐（会漏数据）。
      */
+    private static final int ATTEMPT_JSON = 0;
     private static final int ATTEMPT_HTML = 1;
+    private static final int ATTEMPT_APP_API = 2;
 
     private static final String HEADER_CONNECTION = "Connection";
 
@@ -114,46 +117,73 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
         loadPage(param, null, callBack);
     }
 
-    public void loadPageWithAppApi(ArticleListParam param, Map<String, String> header, OnHttpCallBack<ThreadInfo> callBack) {
-        mRequestUid = AccountDataScope.INSTANCE.currentUid();
-        String appApiUrl = getAvailableDomain() + "/app_api.php?__lib=post&__act=list";
-        Map<String, String> appApiFields = new HashMap<>();
-        appApiFields.put("page", String.valueOf(param.page));
+    /**
+     * 通道名：只用于排查日志与诊断文件命名。
+     */
+    private static String modeName(int attempt) {
+        switch (attempt) {
+            case ATTEMPT_HTML:
+                return "html";
+            case ATTEMPT_APP_API:
+                return "app_api";
+            default:
+                return "json";
+        }
+    }
+
+    /**
+     * 通道对应的地址与请求方式：JSON / 网页都是 read.php 的 GET，app_api 是 POST。
+     */
+    private String requestUrl(ArticleListParam param, int attempt) {
+        if (attempt == ATTEMPT_APP_API) {
+            return getAvailableDomain() + "/app_api.php?__lib=post&__act=list";
+        }
+        return attempt == ATTEMPT_HTML ? getHtmlUrl(param) : getUrl(param);
+    }
+
+    private Map<String, String> appApiFields(ArticleListParam param) {
+        Map<String, String> fields = new HashMap<>();
+        fields.put("page", String.valueOf(param.page));
         if (param.tid != 0) {
-            appApiFields.put("tid", String.valueOf(param.tid));
+            fields.put("tid", String.valueOf(param.tid));
         }
         if (param.pid != 0) {
-            appApiFields.put("pid", String.valueOf(param.pid));
+            fields.put("pid", String.valueOf(param.pid));
         }
         if (param.authorId != 0) {
-            appApiFields.put("authorid", String.valueOf(param.authorId));
+            fields.put("authorid", String.valueOf(param.authorId));
         }
-        mService.post(appApiUrl, header, appApiFields).subscribeOn(Schedulers.io())
-                .observeOn(Schedulers.io())
-                .compose(getLifecycleProvider().bindUntilEvent(FragmentEvent.DETACH))
-                .map(s -> {
-                    ThreadInfo data = ThreadInfoAppParse.parse(s, new HtmlConfigService());;
-                    if (data == null) {
-                        throw new ServerException("NGA后台抽风了，请尝试右上角菜单中的使用内置浏览器打开");
-                    } else {
-                        return persistAndReload(param, data);
-                    }
-                })
-                .observeOn(AndroidSchedulers.mainThread())
-                .compose(getLifecycleProvider().bindUntilEvent(FragmentEvent.DETACH))
-                .subscribe(new BaseSubscriber<>() {
+        return fields;
+    }
 
-                    @Override
-                    public void onNext(@NonNull ThreadInfo threadData) {
-                        callBack.onSuccess(threadData);
-                    }
+    /**
+     * 发一次请求，只负责把响应体拿回来；解析与降级都在调用方。
+     */
+    private Observable<String> requestBody(ArticleListParam param, Map<String, String> header, int attempt) {
+        final String url = requestUrl(param, attempt);
+        final Map<String, String> requestHeader = buildRequestHeader(header, attempt);
+        if (attempt == ATTEMPT_APP_API) {
+            return mService.post(url, requestHeader, appApiFields(param));
+        }
+        // 补救通道强制走新建连接：那条已返回残体的连接可能还被复用
+        RetrofitService service = attempt == ATTEMPT_JSON
+                ? mService
+                : RetrofitHelper.getInstance().getFreshConnectionService();
+        return service.get(url, requestHeader);
+    }
 
-                    @Override
-                    public void onError(@NonNull Throwable throwable) {
-                        throwable.printStackTrace();
-                        callBack.onError(throwable.getMessage(), throwable);
-                    }
-                });
+    /**
+     * 按通道解析响应体。三条通道的产物都是同一种 ThreadInfo，后面入库、读回、渲染完全一致。
+     */
+    private ThreadInfo parseBody(String body, ArticleListParam param, int attempt) {
+        switch (attempt) {
+            case ATTEMPT_HTML:
+                return ThreadInfoHtmlParse.parse(body, new HtmlConfigService(), param.page, param.tid);
+            case ATTEMPT_APP_API:
+                return ThreadInfoAppParse.parse(body, new HtmlConfigService());
+            default:
+                return ThreadInfoParse.parse(body, new HtmlConfigService());
+        }
     }
 
     @Override
@@ -175,15 +205,11 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
 
     private void loadPageInternal(final ArticleListParam param, final Map<String, String> header,
                                   final OnHttpCallBack<ThreadInfo> callBack, final int attempt) {
-        final boolean viaHtml = attempt == ATTEMPT_HTML;
+        final String mode = modeName(attempt);
         PerfTrace.INSTANCE.mark("net.attempt", param.tid, param.page,
-                "mode=" + (viaHtml ? "html" : "json") + " pid=" + param.pid);
-        final String url = viaHtml ? getHtmlUrl(param) : getUrl(param);
-        final Map<String, String> requestHeader = buildRequestHeader(header, attempt);
-        RetrofitService service = viaHtml
-                ? RetrofitHelper.getInstance().getFreshConnectionService()
-                : mService;
-        service.get(url, requestHeader)
+                "mode=" + mode + " pid=" + param.pid);
+        final String url = requestUrl(param, attempt);
+        requestBody(param, header, attempt)
                 .subscribeOn(Schedulers.io())
                 // 解析要跑在后台，但用现成的 io 线程池即可：
                 // newThread() 每次调用都会新建一条裸线程，进帖一次就多一条无复用的线程，
@@ -196,26 +222,25 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                         long time = System.currentTimeMillis();
                         ThreadInfo data = null;
                         try {
-                            data = viaHtml
-                                    ? ThreadInfoHtmlParse.parse(s, new HtmlConfigService(), param.page, param.tid)
-                                    : ThreadInfoParse.parse(s, new HtmlConfigService());
+                            data = parseBody(s, param, attempt);
                         } catch (Throwable t) {
-                            writeDiag(diagName(viaHtml ? "html_fail" : "fail", param.tid, attempt), url, s, t);
+                            writeDiag(diagName(mode + "_fail", param.tid, attempt), url, s, t);
                         }
-                        NLog.e(TAG, (viaHtml ? "html " : "json ") + "time = " + (System.currentTimeMillis() - time));
+                        NLog.e(TAG, mode + " time = " + (System.currentTimeMillis() - time));
                         if (data == null) {
-                            writeDiag(diagName(viaHtml ? "html_empty" : "empty", param.tid, attempt), url, s, null);
-                            // JSON 直出可能带着服务端的错误提示（如帖子被删），这种不是截断，不走网页解析
-                            String errorMsg = viaHtml ? null : ForumParsekUtils.parseErrorMsg(s);
+                            writeDiag(diagName(mode + "_empty", param.tid, attempt), url, s, null);
+                            // 服务端给的明确提示（帖子被删、无权限、未登录、无此页）不是截断，
+                            // 换通道也一样拿不到内容，直接报错，不再降级
+                            String errorMsg = s == null || s.isEmpty() ? null : ForumParsekUtils.parseErrorMsg(s);
                             if (errorMsg != null) {
                                 throw new Exception(errorMsg);
                             }
                             throw new ServerException("NGA后台抽风了，请尝试右上角菜单中的使用内置浏览器打开");
                         }
-                        writeDiag(diagName(viaHtml ? "html_ok" : "ok", param.tid, attempt), url, s, null);
+                        writeDiag(diagName(mode + "_ok", param.tid, attempt), url, s, null);
                         if (PerfTrace.INSTANCE.enabled()) {
                             PerfTrace.INSTANCE.mark("parse.ok", param.tid, param.page,
-                                    "mode=" + (viaHtml ? "html" : "json") + " " + describe(data));
+                                    "mode=" + mode + " " + describe(data));
                         }
                         return persistAndReload(param, data);
                     }
@@ -231,11 +256,12 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
 
                     @Override
                     public void onError(@NonNull Throwable throwable) {
-                        // 服务端 __output=8 JSON 直出会间歇性截断，且同一时刻网页是完整的：
-                        // 不重试（重试只会拿到同一段残体）、不补齐（会丢数据），直接改走网页解析。
-                        if (!viaHtml && throwable instanceof ServerException) {
-                            writeDiag("html_" + param.tid + "_trigger", url, "switch to html", throwable);
-                            loadPageInternal(param, header, callBack, ATTEMPT_HTML);
+                        // 逐级降级：JSON 截断 → 网页 → app_api；三条都失败才把错误交给上层，
+                        // 由 Presenter 决定要不要跳到第 4 级（内置浏览器）
+                        if (throwable instanceof ServerException && attempt < ATTEMPT_APP_API) {
+                            writeDiag("next_" + param.tid + "_a" + attempt, url,
+                                    "switch to " + modeName(attempt + 1), throwable);
+                            loadPageInternal(param, header, callBack, attempt + 1);
                             return;
                         }
                         callBack.onError(ErrorConvertFactory.getErrorMessage(throwable), throwable);
@@ -375,13 +401,9 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
 
     private void fetchPageForCacheInternal(final ArticleListParam param, final OnHttpCallBack<ThreadInfo> callBack,
                                            final int attempt) {
-        final boolean viaHtml = attempt == ATTEMPT_HTML;
-        final String url = viaHtml ? getHtmlUrl(param) : getUrl(param);
-        final Map<String, String> requestHeader = buildRequestHeader(null, attempt);
-        RetrofitService service = viaHtml
-                ? RetrofitHelper.getInstance().getFreshConnectionService()
-                : mService;
-        service.get(url, requestHeader)
+        final String mode = modeName(attempt);
+        final String url = requestUrl(param, attempt);
+        requestBody(param, null, attempt)
                 .subscribeOn(Schedulers.io())
                 .observeOn(Schedulers.io())
                 .map(new Function<String, ThreadInfo>() {
@@ -389,23 +411,18 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                     public ThreadInfo apply(@NonNull String s) throws Exception {
                         ThreadInfo data = null;
                         try {
-                            data = viaHtml
-                                    ? ThreadInfoHtmlParse.parse(s, new HtmlConfigService(), param.page, param.tid)
-                                    : ThreadInfoParse.parse(s, new HtmlConfigService());
+                            data = parseBody(s, param, attempt);
                         } catch (Throwable t) {
                             // 截断的 JSON 会让解析器直接抛异常（fastjson: invalid escape character EOI），
-                            // 这里必须转成 ServerException，否则下面的「改走网页」兜底会被整个跳过。
-                            writeDiag(diagName(viaHtml ? "html_fail" : "fail", param.tid, attempt), url, s, t);
+                            // 这里必须转成 ServerException，否则下面的降级兜底会被整个跳过。
+                            writeDiag(diagName(mode + "_fail", param.tid, attempt), url, s, t);
                         }
                         if (data == null) {
-                            writeDiag(diagName(viaHtml ? "html_empty" : "empty", param.tid, attempt), url, s, null);
-                            if (viaHtml) {
-                                throw new ServerException("网页数据解析失败");
-                            }
-                            String errorMsg = ForumParsekUtils.parseErrorMsg(s);
+                            writeDiag(diagName(mode + "_empty", param.tid, attempt), url, s, null);
+                            String errorMsg = s == null || s.isEmpty() ? null : ForumParsekUtils.parseErrorMsg(s);
                             throw new ServerException(errorMsg != null ? errorMsg : "数据解析失败，请稍后重试");
                         }
-                        writeDiag(diagName(viaHtml ? "html_ok" : "ok", param.tid, attempt), url, s, null);
+                        writeDiag(diagName(mode + "_ok", param.tid, attempt), url, s, null);
                         return data;
                     }
                 })
@@ -417,10 +434,10 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                 }, new io.reactivex.functions.Consumer<Throwable>() {
                     @Override
                     public void accept(Throwable t) {
-                        // 解析失败（响应被截断、字段缺失等）统一转成 ServerException 改走网页，
-                        // 和前台加载同一套兜底
-                        if (!viaHtml && t instanceof ServerException) {
-                            fetchPageForCacheInternal(param, callBack, ATTEMPT_HTML);
+                        // 整帖缓存与前台走同一套降级顺序：JSON → 网页 → app_api。
+                        // 这一层没有内置浏览器可跳，三条都失败就把错误交回上层。
+                        if (t instanceof ServerException && attempt < ATTEMPT_APP_API) {
+                            fetchPageForCacheInternal(param, callBack, attempt + 1);
                         } else {
                             // 文案统一走归一化：断网时 UnknownHostException.getMessage() 是英文原文，
                             // 直接上屏会变成 “Unable to resolve host ...”

@@ -57,8 +57,6 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
     private final Map<String, String> mHeaderMap = new ArrayMap<>();
 
-    private boolean mUserCompatMode = false;
-
     /** 这一页是否已经发起过加载：onResume 与横滑预加载共用，避免同一页重复请求 */
     private boolean mLoadStarted = false;
 
@@ -139,11 +137,13 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
                 return;
             }
             if (mBaseView != null && t instanceof ArticleListModel.ServerException) {
-                if (PreferenceUtils.getData(ContextUtils.getString(gov.anzong.androidnga.common.R.string.pref_show_with_app_api), false)) {
-                    mBaseModel.loadPageWithAppApi(mRequestParam, mHeaderMap,  mAppApiCallback);
-                } else if (PreferenceUtils.getData(ContextUtils.getString(gov.anzong.androidnga.common.R.string.pref_show_with_webview), true)) {
+                // 数据通道已经全部试过（JSON → 网页 → app_api），这是最后一层：
+                // 用内置浏览器打开同一个地址，让网页自己渲染
+                if (PreferenceUtils.getData(ContextUtils.getString(gov.anzong.androidnga.common.R.string.pref_show_with_webview), true)) {
                     onError(msg);
                     showWithWebView();
+                } else {
+                    onError(msg);
                 }
             } else {
                 onError(msg);
@@ -187,30 +187,6 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
         }
     }
 
-    private final OnHttpCallBack<ThreadInfo> mAppApiCallback = new ArticleCallback() {
-        @Override
-        public void onError(String msg, Throwable t) {
-            if (mBaseView == null || isStaleResult()) {
-                return;
-            }
-            onError(msg);
-            if (PreferenceUtils.getData(ContextUtils.getString(gov.anzong.androidnga.common.R.string.pref_show_with_webview), true)) {
-                showWithWebView();
-            }
-        }
-
-        @Override
-        public void onSuccess(ThreadInfo data) {
-            if (isStaleResult()) {
-                super.onSuccess(data);
-                return;
-            }
-            mUserCompatMode = true;
-            ToastUtils.success("使用兼容模式打开");
-            super.onSuccess(data);
-        }
-    };
-
     private final OnHttpCallBack<ThreadInfo> mRetryCallback = new RetryCallback();
 
     private final OnHttpCallBack<ThreadInfo> mDataCallBack = new ArticleCallback();
@@ -241,11 +217,7 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
         beginRequestSession();
         PerfTrace.INSTANCE.mark("net.request", mRequestParam == null ? 0 : mRequestParam.tid,
                 mRequestParam == null ? 0 : mRequestParam.page, "src=refresh");
-        if (mUserCompatMode) {
-            mBaseModel.loadPageWithAppApi(param, mHeaderMap, mAppApiCallback);
-        } else {
-            mBaseModel.loadPage(param, mHeaderMap, mRetryCallback);
-        }
+        mBaseModel.loadPage(param, mHeaderMap, mRetryCallback);
     }
 
     private void showWithWebView() {
@@ -608,11 +580,7 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
             return;
         }
         PerfTrace.INSTANCE.mark("net.request", mRequestParam.tid, mRequestParam.page, "src=" + source);
-        if (mUserCompatMode) {
-            mBaseModel.loadPageWithAppApi(mRequestParam, mHeaderMap, mAppApiCallback);
-        } else {
-            mBaseModel.loadPage(mRequestParam, mHeaderMap, mRetryCallback);
-        }
+        mBaseModel.loadPage(mRequestParam, mHeaderMap, mRetryCallback);
     }
 
     @Override

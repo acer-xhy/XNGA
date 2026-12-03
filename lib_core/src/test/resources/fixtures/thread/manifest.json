@@ -1,0 +1,103 @@
+{
+  "captured_at": "2026-12-04",
+  "source": "线上 bbs.nga.cn，curl 直连（带登录 cookie 与 NGA App UA），与客户端走的地址/参数一致",
+  "charset_original": "GB18030",
+  "charset_stored": "UTF-8（转存，测试直接按 UTF-8 读）",
+  "why": "read.php?__output=8 会间歇性截断（同一帖两次抓取，一次残体一次完整），所以取数必须保留 网页 → app_api 两档兜底；这三份报文就是这条链路的回归样本",
+  "cases": [
+    {
+      "tid": 48031199,
+      "page": 1,
+      "note": "JSON 直出被服务端截断（残体停在正文中间），这一页 17 楼，用来验证降级链路",
+      "channels": {
+        "json": {
+          "file": "48031199/read8.json",
+          "bytes_original": 9090,
+          "sha256": "2c4b21d2f66d7380cff15883208cb2ce5afbdc4706a2b72dae3896455bcd43a4",
+          "state": "truncated"
+        },
+        "html": {
+          "file": "48031199/read.html",
+          "bytes_original": 45068,
+          "sha256": "28ae2a8e6ddd2d144fe1b5b1f927ef1f510cda04e2d7cf4a47b764e9bc4d58db"
+        },
+        "app_api": {
+          "file": "48031199/app_api.json",
+          "bytes_original": 18927,
+          "sha256": "a581e9a11ac31b30708e56fcd1db6f5a1a1b38f2cfd71cfbd65b7cda555486bd"
+        }
+      },
+      "rows": 17,
+      "vrows": 31,
+      "perPage": 20,
+      "lou_list": [
+        0,
+        1,
+        2,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ],
+      "max_score": 4
+    },
+    {
+      "tid": 48033369,
+      "page": 1,
+      "note": "JSON 直出完整（同一帖早前抓到过截断版，说明是间歇性的），这一页 19 楼（16 楼被删），用来验证三档一致",
+      "channels": {
+        "json": {
+          "file": "48033369/read8.json",
+          "bytes_original": 16950,
+          "sha256": "5c6d67df0667ed8895a4d9135439e6f2010041d181207fabecfbc500c4bd32b3",
+          "state": "complete"
+        },
+        "html": {
+          "file": "48033369/read.html",
+          "bytes_original": 49606,
+          "sha256": "a1f340d2a5db000723ea71a667a5e866930c48165bf28df9a346e0118d544749"
+        },
+        "app_api": {
+          "file": "48033369/app_api.json",
+          "bytes_original": 23821,
+          "sha256": "cff333d277fb667ce4edcf3b5234ad708c77d5ca596a0713c97738c345a553cf"
+        }
+      },
+      "rows": 19,
+      "vrows": 63,
+      "perPage": 20,
+      "lou_list": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        17,
+        18,
+        19
+      ],
+      "max_score": 111
+    }
+  ]
+}
