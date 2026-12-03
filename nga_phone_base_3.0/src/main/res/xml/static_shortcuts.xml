@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  targetPackage 是装机包名（applicationId），不是源码包名；这里的值是 release 包。
+  debug 包由 src/debug/res/xml/static_shortcuts.xml 覆盖，只把 targetPackage 换成
+  com.xhy.ngaclient.debug —— <intent> 不能引用字符串资源，manifestPlaceholders 也不
+  处理 res/xml，所以只能靠源集覆盖。改这份时记得同步 debug 那份。
+-->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
 
     <shortcut

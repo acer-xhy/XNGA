@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  debug 包专用副本：只把 targetPackage 换成带 .debug 后缀的装机包名。
+
+  为什么必须单独一份：静态快捷方式的 <intent> 里 targetPackage 是 Installer 直读的
+  包名，官方文档明确 <intent> 元素不能引用字符串资源，manifestPlaceholders 也只替换
+  AndroidManifest.xml、不处理 res/xml，所以没法在构建期注入。
+
+  改动时与 src/main/res/xml/static_shortcuts.xml 保持同步，两边只有 targetPackage 不同。
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/p_7"
+        android:shortcutId="shortcut_id_daxuanwo"
+        android:shortcutLongLabel="@string/shortcut_label_daxuanwo"
+        android:shortcutShortLabel="@string/shortcut_label_daxuanwo">
+
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetClass="gov.anzong.androidnga.activity.MainActivity"
+            android:targetPackage="com.xhy.ngaclient.debug"/>
+
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:data="https://bbs.nga.cn/thread.php?fid=-7"
+            android:targetClass="gov.anzong.androidnga.activity.TopicListActivity"
+            android:targetPackage="com.xhy.ngaclient.debug"/>
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/p7"
+        android:shortcutId="shortcut_id_yishiting"
+        android:shortcutLongLabel="@string/shortcut_label_yishiting"
+        android:shortcutShortLabel="@string/shortcut_label_yishiting">
+
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetClass="gov.anzong.androidnga.activity.MainActivity"
+            android:targetPackage="com.xhy.ngaclient.debug"/>
+
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:data="https://bbs.nga.cn/thread.php?fid=7"
+            android:targetClass="gov.anzong.androidnga.activity.TopicListActivity"
+            android:targetPackage="com.xhy.ngaclient.debug"/>
+    </shortcut>
+
+</shortcuts>
