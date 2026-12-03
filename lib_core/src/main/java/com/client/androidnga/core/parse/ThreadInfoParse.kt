@@ -126,7 +126,6 @@ class ThreadInfoParse() {
                 parsePostInfoList(
                     threadBean!!.__R,
                     basicInfo,
-                    threadBean!!.__ROWS,
                     unresolved
                 )
             unresolvedQuotes = unresolved
@@ -149,10 +148,13 @@ class ThreadInfoParse() {
     private fun parsePostInfoList(
         postMap: Map<String, ThreadPostBean>,
         basicInfo: ThreadBasicInfo?,
-        count: Int = 0,
         unresolved: MutableMap<Int, Int>? = null,
     ): List<ThreadPostInfo> {
         val postInfoList = mutableListOf<ThreadPostInfo>()
+        // 循环上限必须看这一页实际下发了多少楼，不能用 __ROWS：
+        // 那是整帖总楼数（几万），拿它当上限就是几万次空转，实测 6.5 万楼的帖子会白烧 50 ms；
+        // 也不能直接用 size，keys 是服务端给的序号字符串，中间可能有空洞，按最大序号兜住。
+        val count = postMap.keys.maxOfOrNull { it.toIntOrNull() ?: -1 }?.plus(1) ?: 0
         // 先整层登记一遍：后面的「回复」引用要靠它按 pid 取回被引用楼正文
         for (i in 0..<count) {
             val row: ThreadPostBean = postMap[i.toString()] ?: continue
@@ -186,11 +188,16 @@ class ThreadInfoParse() {
             // 附件必须先于渲染赋值：HtmlConvertFactory 是拿 row.attachInfo 拼「附件」区块的，
             // 顺序反了就渲染出一份没有附件的 HTML，再写进缓存，之后每次读缓存都缺图。
             postInfo.attachInfo = parsePostAttachInfo(row, basicInfo)
-            postInfo.formatHtml = HtmlConvertFactory.convert(
-                postInfo,
-                basicInfo,
-                parseConfig
-            )
+            // 没有渲染配置就不生成 HTML：HtmlConvertFactory 的静态块要读 assets 模板，
+            // 纯 JVM 单测里没有 Context，硬转会直接抛 ExceptionInInitializerError。
+            // 线上调用方一律传 HtmlConfigService，这个分支只服务测试与纯解析场景。
+            if (parseConfig != null) {
+                postInfo.formatHtml = HtmlConvertFactory.convert(
+                    postInfo,
+                    basicInfo,
+                    parseConfig
+                )
+            }
             postInfo.isComment = isComment(postInfo, row)
             postInfoList.add(postInfo)
         }
@@ -235,7 +242,7 @@ class ThreadInfoParse() {
         unresolved: MutableMap<Int, Int>? = null,
     ): List<ThreadPostInfo> {
         val comments =
-            parsePostInfoList(postBean.comment, basicInfo, postBean.comment.size, unresolved)
+            parsePostInfoList(postBean.comment, basicInfo, unresolved)
         return comments
     }
 
