@@ -7,6 +7,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import gov.anzong.androidnga.base.util.StringUtils;
+import com.client.androidnga.core.data.html.HtmlData;
 
 /**
  * Created by Justwen on 2018/8/25.
@@ -139,9 +140,12 @@ public class ForumEmoticonDecoder implements IForumDecoder {
             "dt30.png", "dt31.png", "dt32.png", "dt33.png",//0-32
     };
 
+    // 宽度直接写成内联样式：正文 WebView 已关 JS，原来靠 script.js 的 modifyEmotionSize()
+    // 统一改 width 的那一套不再执行。注意只有 ac / a2 带 class='emoticon'、会被拉到「表情尺寸」，
+    // 其它分类（ng / pst / dt / pg）一直是 PNG 原尺寸，模板里不要给它们留 style 占位。
     private static final String HTML_EMOTICON = "<img src='file:///android_asset/%s/%s'>";
 
-    private static final String HTML_EMOTICON_ACNIANG = "<img class='emoticon invertFilter' src='file:///android_asset/%s/%s'>";
+    private static final String HTML_EMOTICON_ACNIANG = "<img class='emoticon invertFilter' src='file:///android_asset/%s/%s'%s>";
 
     private static Table<String, String, String> sEmotionTable = HashBasedTable.create();
 
@@ -184,6 +188,13 @@ public class ForumEmoticonDecoder implements IForumDecoder {
     // 解析从官方客户端和网页版发布的表情
     @Override
     public String decode(String content) {
+        return decode(content, null);
+    }
+
+    @Override
+    public String decode(String content, HtmlData htmlData) {
+        int size = htmlData != null ? htmlData.getEmotionSize() : 0;
+        String style = size > 0 ? " style='width:" + size + "px;height:auto'" : "";
         Pattern pattern = StringUtils.getPattern("\\[s:(.*?):(.*?)]");
         Matcher matcher = pattern.matcher(content);
         while (matcher.find()) {
@@ -194,8 +205,15 @@ public class ForumEmoticonDecoder implements IForumDecoder {
                 continue;
             }
             String image = sEmotionTable.get(category, emoticon);
-            String html = category.contains("ac") || category.contains("a2") ? HTML_EMOTICON_ACNIANG : HTML_EMOTICON;
-            content = content.replace(matched, String.format(html, category, image));
+            String html;
+            if (category.contains("ac") || category.contains("a2")) {
+                html = String.format(HTML_EMOTICON_ACNIANG, category, image, style);
+            } else {
+                // 其余分类写死 width 会把 60px 的 dt / ng / pst 放大成「表情尺寸」，
+                // 也会和原生渲染（只拉 ac/a2）对不上，所以这里不给 style。
+                html = String.format(HTML_EMOTICON, category, image);
+            }
+            content = content.replace(matched, html);
         }
         return content;
     }

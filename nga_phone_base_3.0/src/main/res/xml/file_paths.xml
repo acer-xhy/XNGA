@@ -1,6 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    只暴露真正会分享出去的三类文件：
+    - cache/update：应用内更新下载的 apk
+    - Pictures/nga_open_source：保存/分享的图片
+    - Download：调试日志 zip（Download/<package>/debug_*.zip）
+
+    调试日志那条必须保留：DebugManager 把日志和 zip 都写在公共 Download/<package> 下，
+    而调试页（关于 → 长按「代码」）在 release 包里同样可达，去掉映射会让
+    FileProvider.getUriForFile 抛 IllegalArgumentException（ShareUtils 只接
+    ActivityNotFoundException），表现为点「分享日志」直接崩。映射 Download 整层而不是
+    整个文件系统，是因为这里只做 URI 生成、Provider 不导出，而 Download 本来就是其他
+    应用可见的公共目录。
+
+    不要改回 <root-path path="."/>：那等于把整个文件系统（包括 /data/data 下的
+    shared_prefs、数据库）都放进 FileProvider 的映射范围。Provider 本身不导出，
+    但只要某处 getUriForFile 的路径来自外部输入，私有文件就会被当成分享目标放出去。
+-->
 <paths>
-    <root-path
-        name="external_files"
-        path="."/>
+    <cache-path
+        name="update"
+        path="update/" />
+    <external-path
+        name="shared_images"
+        path="Pictures/nga_open_source/" />
+    <external-path
+        name="debug_logs"
+        path="Download/" />
 </paths>

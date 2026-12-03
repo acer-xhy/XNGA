@@ -2,6 +2,7 @@ package gov.anzong.androidnga.core.corebuild;
 
 import android.text.TextUtils;
 
+import gov.anzong.androidnga.base.util.StringUtils;
 import gov.anzong.androidnga.common.util.FileUtils;
 import com.client.androidnga.core.data.html.CommentData;
 import com.client.androidnga.core.data.html.HtmlData;
@@ -40,8 +41,14 @@ public class HtmlCommentBuilder implements IHtmlBuild {
             String time = '(' + comment.getPostTime() + ')';
             content = content.substring(end + 4);
             content = ForumDecoder.decode(content, htmlData, null);
-            ret.append(String.format("<tr><td width='10%%'> <img class='circle' src='%s' />  <span style='font-weight:bold'>%s %s</span>%s</td></tr>",
-                    avatarUrl, author, time, content));
+            // 昵称、头像地址、时间都是服务端下发的 UGC/半 UGC：昵称是文本（只堵标签入口），
+            // 头像地址在 src='...' 属性里（引号必须转义，否则一个引号就能加 onerror）。
+            ret.append(String.format(
+                    "<tr><td width='10%%'> <img class='circle' src='%s' />  <span style='font-weight:bold'>%s %s</span>%s</td></tr>",
+                    StringUtils.escapeHtml(avatarUrl),
+                    StringUtils.escapeHtmlTag(author),
+                    StringUtils.escapeHtmlTag(time),
+                    content));
 
         }
 

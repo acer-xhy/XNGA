@@ -17,6 +17,7 @@ import gov.anzong.androidnga.activity.compose.board.ForumBoardViewModel;
 import gov.anzong.androidnga.arouter.ARouterConstants;
 import gov.anzong.androidnga.ui.fragment.TopicListSimpleFragment;
 import sp.phone.param.ParamKey;
+import sp.phone.param.ParamGuard;
 import sp.phone.param.TopicListParam;
 import sp.phone.ui.fragment.TopicFavoriteFragment;
 import sp.phone.ui.fragment.TopicListFragment;
@@ -66,6 +67,20 @@ public class TopicListActivity extends BaseActivity {
                 requestParam.stid = bundle.getInt(ParamKey.KEY_STID, 0);
                 requestParam.boardHead = bundle.getString(ParamKey.BOARD_HEAD, null);
             }
+        }
+
+        if (requestParam != null) {
+            // 深链是产品功能（浏览器 / NFC），不能关 exported，只能把参数收进合法范围。
+            // fid / stid 用 signedId：网事杂谈 fid=-7 这类负版块 id 是合法值，钳成 0 会丢参数。
+            // fidGroup 是 TopicListModel 里唯一没有 URLEncoder 的字符串参数，必须挡分隔符；
+            // key / author 虽然会编码，也限个长度，避免外部塞几 KB 文本进请求。
+            requestParam.fid = ParamGuard.signedId(requestParam.fid);
+            requestParam.stid = ParamGuard.signedId(requestParam.stid);
+            requestParam.authorId = ParamGuard.nonNegative(requestParam.authorId);
+            requestParam.content = ParamGuard.nonNegative(requestParam.content);
+            requestParam.key = ParamGuard.limited(requestParam.key);
+            requestParam.author = ParamGuard.limited(requestParam.author);
+            requestParam.fidGroup = ParamGuard.fidGroup(requestParam.fidGroup);
         }
 
         if (requestParam != null && TextUtils.isEmpty(requestParam.title)) {

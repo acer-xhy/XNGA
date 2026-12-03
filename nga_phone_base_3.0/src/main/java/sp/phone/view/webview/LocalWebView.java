@@ -6,7 +6,6 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.util.AttributeSet;
 import android.webkit.DownloadListener;
-import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 
 import androidx.annotation.Nullable;
@@ -21,8 +20,6 @@ import sp.phone.common.PhoneConfiguration;
 public class LocalWebView extends WebViewEx implements DownloadListener {
 
     private WebViewClientEx mWebViewClientEx;
-
-    private String mEmotionSize;
 
     private String mContentData;
 
@@ -64,7 +61,6 @@ public class LocalWebView extends WebViewEx implements DownloadListener {
         } catch (Exception e) {
             // 某些机型的WebView不支持以上方法的调用
         }
-        mEmotionSize = PhoneConfiguration.getInstance().getEmoticonSize() + "px";
     }
 
     private void downloadByBrowser(String url) {
@@ -81,8 +77,11 @@ public class LocalWebView extends WebViewEx implements DownloadListener {
         mWebViewClientEx.setInterceptWebImages(true);
 
         WebSettings settings = getSettings();
-        settings.setJavaScriptEnabled(true);
-        addJavascriptInterface(this, "action");
+        // 正文是由服务端下发的 UGC 拼出来的 HTML，不管清洗器多严，都不给它脚本执行环境：
+        // 关掉 JS 后，即便漏掉一个 onerror / javascript: 也只是版面变化，不会执行代码。
+        // 表情尺寸改成构建期内联 width（见 ForumEmoticonDecoder），折叠/附件改成 <details>，
+        // 正文页不再依赖任何脚本，也就不需要 "action" 这个 JS 桥。
+        settings.setJavaScriptEnabled(false);
         settings.setTextZoom(PhoneConfiguration.getInstance().getWebViewTextZoom());
         settings.setBlockNetworkImage(true);
 
@@ -109,10 +108,5 @@ public class LocalWebView extends WebViewEx implements DownloadListener {
         }
         mContentData = data;
         super.loadDataWithBaseURL(baseUrl, data, mimeType, encoding, historyUrl);
-    }
-
-    @JavascriptInterface
-    public String getEmotionSize() {
-        return mEmotionSize;
     }
 }

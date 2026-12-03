@@ -115,7 +115,8 @@ public class FunctionUtils {
         WebSettings setting = contentTV.getSettings();
         setting.setDefaultFontSize(PhoneConfiguration.getInstance()
                 .getWebSize());
-        setting.setJavaScriptEnabled(true);
+        // 签名同样是 UGC 拼出来的 HTML，且折叠改成 <details> 后不再需要脚本。
+        setting.setJavaScriptEnabled(false);
         contentTV.setWebViewClient(client);
         contentTV
                 .loadDataWithBaseURL(
@@ -321,11 +322,19 @@ public class FunctionUtils {
                                              boolean showImage, int imageQuality, final String fgColorStr,
                                              final String bgcolorStr, Context context) {
         initStaticStrings(context);
-        String ngaHtml = ForumDecoder.decode(row.signature, HtmlData.create(row.signature, Utils.getNGAHost()));
+        HtmlData htmlData = HtmlData.create(row.signature, Utils.getNGAHost());
+        // 签名页也关了 JS，表情宽度改由内联样式给出。
+        htmlData.setEmotionSize(PhoneConfiguration.getInstance().getEmoticonSize());
+        String ngaHtml = ForumDecoder.decode(row.signature, htmlData);
         if (StringUtils.isEmpty(ngaHtml)) {
             ngaHtml = row.alterInfo;
         }
+        // 清洗放在兜底链之后、套 <HTML> 外壳之前：兜底的 alterInfo 同样是服务端下发的字符串，
+        // 之前只洗解码结果、兜底值在清洗后赋值，等于从清洗后面漏进来一段未处理 HTML。
+        // 不能挪到最后整段洗——HtmlSanitizer 会删 <meta>，charset 声明没了签名就乱码。
+        ngaHtml = gov.anzong.androidnga.core.corebuild.HtmlSanitizer.sanitize(ngaHtml);
         if (StringUtils.isEmpty(ngaHtml)) {
+            // alterInfo 整段都是脚本时会被清空，这时退回「隐藏」提示，别留个空签名区。
             ngaHtml = "<font color='red'>[" + context.getString(R.string.hide)
                     + "]</font>";
         }
@@ -334,8 +343,7 @@ public class FunctionUtils {
                 + bgcolorStr
                 + "'>"
                 + "<font color='#"
-                + fgColorStr + "' size='2'>" + ngaHtml + "</font></body>"
-                + "<script type=\"text/javascript\" src=\"file:///android_asset/html/script.js\"></script>";
+                + fgColorStr + "' size='2'>" + ngaHtml + "</font></body>";
 
         return ngaHtml;
     }
@@ -344,8 +352,10 @@ public class FunctionUtils {
                                         int imageQuality, final String fgColorStr, final String bgcolorStr) {
         if (StringUtils.isEmpty(row.vote))
             return "本楼没有投票/投注内容";
-        String ngaHtml = String.valueOf(row.tid) + ",'" + row.vote
-                + "'";
+        // vote 串最终落在 <script> 的字符串上下文里，必须按 JS 字面量编码。
+        // 只做 HTML 转义没用：浏览器先解实体、再解析 JS，一个单引号就能闭合字符串执行任意代码；
+        // 顺带也修掉「投票选项里带英文单引号就把整个弹窗渲染坏」的问题。
+        String ngaHtml = String.valueOf(row.tid) + "," + toJsStringLiteral(row.vote);
         ngaHtml = "<!DOCTYPE html><html><head><meta http-equiv=Content-Type content=\"text/html;charset=utf-8\">"
                 + "<script type=\"text/javascript\" src=\"file:///android_asset/vote/vote.js\"></script><link rel=\"stylesheet\" type=\"text/css\" href=\"file:///android_asset/vote/vote.css\" />"
                 + " </head><body style=\"color:#" + fgColorStr + "\"bgcolor= '#"
@@ -354,6 +364,65 @@ public class FunctionUtils {
                 + ngaHtml
                 + ")</script></body></html>";
         return ngaHtml;
+    }
+
+    /**
+     * 把任意文本编码成安全的 JS 双引号字符串字面量。
+     *
+     * <p>用于把服务端下发的投票串嵌进内联 {@code <script>}：引号、反斜杠、换行必须转义；
+     * {@code <} / {@code >} 转成 {@code \\u003c} / {@code \\u003e}，防止字符串里的
+     * {@code </script>} 提前闭合脚本块。{@code U+2028/U+2029} 也要转义，旧版 JS 里它们是换行符。</p>
+     */
+    static String toJsStringLiteral(String text) {
+        if (text == null) {
+            return "\"\"";
+        }
+        StringBuilder sb = new StringBuilder(text.length() + 16);
+        sb.append('"');
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            switch (c) {
+                case '\\':
+                    sb.append("\\\\");
+                    break;
+                case '"':
+                    sb.append("\\\"");
+                    break;
+                case '\n':
+                    sb.append("\\n");
+                    break;
+                case '\r':
+                    sb.append("\\r");
+                    break;
+                case '\t':
+                    sb.append("\\t");
+                    break;
+                case '<':
+                    sb.append("\\u003c");
+                    break;
+                case '>':
+                    sb.append("\\u003e");
+                    break;
+                case '&':
+                    sb.append("\\u0026");
+                    break;
+                case '\u2028':
+                    sb.append("\\u2028");
+                    break;
+                case '\u2029':
+                    sb.append("\\u2029");
+                    break;
+                default:
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                    break;
+            }
+        }
+        sb.append('"');
+        return sb.toString();
     }
 
 

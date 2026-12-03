@@ -8,6 +8,8 @@ import java.util.Map;
 
 import gov.anzong.androidnga.common.util.FileUtils;
 import gov.anzong.androidnga.core.corebuild.HtmlBuilder;
+import gov.anzong.androidnga.core.corebuild.HtmlSanitizer;
+import gov.anzong.androidnga.base.util.StringUtils;
 
 import com.client.androidnga.core.data.bean.ThreadAttachBean;
 import com.client.androidnga.core.data.bean.ThreadPostBean;
@@ -71,7 +73,10 @@ public class HtmlConvertFactory {
             builder.append("<h5>[隐藏]</h5>");
         } else {
             if (!TextUtils.isEmpty(htmlData.getSubject())) {
-                builder.append(String.format("<div class='title'>%s</div><br>", htmlData.getSubject()));
+                // 标题是 UGC 纯文本，直接拼进 <div> 等于给了标签入口；只堵 < / >，保留 &amp; 之类实体。
+                builder.append("<div class='title'>")
+                        .append(StringUtils.escapeHtmlTag(htmlData.getSubject()))
+                        .append("</div><br>");
             }
             String ngaHtml = ForumDecoder.decode(htmlData.getRawData(), htmlData, images);
             if (TextUtils.isEmpty(ngaHtml)) {
@@ -81,7 +86,9 @@ public class HtmlConvertFactory {
             HtmlBuilder.build(builder, htmlData, images);
         }
 
-        String html = builder.toString();
+        // 正文里既有我们自己生成的标签，也有服务端直出的 <img>/<a>，所以只能做最终清洗，
+        // 不能入口整体转义。清洗器负责删脚本/内联框架/事件属性，WebView 侧再关掉 JS 兜底。
+        String html = HtmlSanitizer.sanitize(builder.toString());
         String style = htmlData.isDarkMode() ? "style_dark.css" : "style_light.css";
         return String.format(sHtmlTemplate, style, html);
     }

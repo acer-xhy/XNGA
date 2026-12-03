@@ -59,7 +59,8 @@ public class AvatarPostActivity extends BaseActivity implements
     private ImageView avatarImage;
     private Button selectpic_button, submit_button;
     private Bitmap resultbitmap;
-    private String REPLY_URL = "http://nga.178.com/nuke.php?";
+    // 提交头像会带登录 cookie，必须走 https；nga.178.com 本来就在可选 https 域表里。
+    private String REPLY_URL = "https://nga.178.com/nuke.php?";
     private View v;
     private boolean loading;
     private AvatarFileUploadTask uploadTask = null;

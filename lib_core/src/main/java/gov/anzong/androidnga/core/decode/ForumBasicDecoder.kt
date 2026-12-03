@@ -370,15 +370,19 @@ class ForumBasicDecoder : IForumDecoder {
         )
 
         // [collapse][/collapse]
-        content = StringUtils.replaceAll(
+        // 原来用 <button onclick='toggleCollapse(this,"标题")'> + display:none 控制显隐，标题直接进
+        // JS 字符串、内容页又必须开 JS。改成原生 <details> 后不再需要脚本，标题只作为文本节点，
+        // 同时对标题做 HTML 转义（转义组 1），避免它被当成标签解析。
+        content = StringUtils.replaceAllEscaped(
             content,
             "\\[collapse=(.*?)](.*?)\\[/collapse]",
-            "<div><button onclick='toggleCollapse(this,\"$1\")'>点击显示内容 : $1</button><div name='collapse' class='collapse' style='display:none'>$2</div></div>"
+            "<details><summary>点击显示内容 : $1</summary><div name='collapse' class='collapse'>$2</div></details>",
+            1
         )
         content = StringUtils.replaceAll(
             content,
             "\\[collapse](.*?)\\[/collapse]",
-            "<div><button onclick='toggleCollapse(this)'>点击显示内容</button><div name='collapse' class='collapse'style='display:none' >$1</div></div>"
+            "<details><summary>点击显示内容</summary><div name='collapse' class='collapse'>$1</div></details>"
         )
 
         // [flash=video]/flash]

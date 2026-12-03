@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    debug 源集覆盖：除 release 需要的两条路径外，额外允许分享公共 Download 下的调试日志 zip。
+    这条路径只存在于 debug 包，release 包不会包含。
+-->
+<paths>
+    <cache-path
+        name="update"
+        path="update/" />
+    <external-path
+        name="shared_images"
+        path="Pictures/nga_open_source/" />
+    <external-path
+        name="debug_logs"
+        path="Download/" />
+</paths>

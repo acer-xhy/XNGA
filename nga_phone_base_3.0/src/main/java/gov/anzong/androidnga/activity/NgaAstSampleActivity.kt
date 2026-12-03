@@ -238,8 +238,8 @@ class NgaAstSampleActivity : AppCompatActivity() {
     /**
      * 表情尺寸对照：同一段 BBCode 上下各渲染一遍，上面原生、下面 WebView。
      *
-     * WebView 侧的表情宽度并不是写死的：模板 `<body onload="modifyEmotionSize()">` 会让
-     * script.js 把 `.emoticon` 的 width 统一改成 `getEmotionSize() + "px"`；原生侧用的是
+     * WebView 侧的表情宽度在构建期就定了：`ForumEmoticonDecoder` 只给 ac / a2 写内联
+     * `width`（表情尺寸那个值），ng / pst / dt / pg 保持 PNG 原尺寸；原生侧用的是
      * [NgaAstPostView] 传下来的表情尺寸。两边只要有一处口径不同，真机上就会表现成
      * 「某个表情忽然变大/变小」。把两份摆在一起，直接量像素就能定论。
      */

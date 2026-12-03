@@ -34,7 +34,13 @@ object NgaWebCookie {
             for (item in cookie.split(";")) {
                 val pair = item.trim()
                 if (pair.isNotEmpty()) {
-                    cookieManager.setCookie("$SCHEME$host", "$pair; Path=/")
+                    // Secure：只在 https 上发送，避免网页里出现 http 链接时把凭证带出去。
+                    // SameSite=Lax：跨站子资源（注入的 <img>、第三方 iframe）带不上凭证。
+                    // HttpOnly：WebView 支持时页面脚本读不到 uid/cid；不支持会被忽略，不影响登录态。
+                    cookieManager.setCookie(
+                        "$SCHEME$host",
+                        "$pair; Path=/; Secure; SameSite=Lax; HttpOnly"
+                    )
                 }
             }
         }

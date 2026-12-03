@@ -141,16 +141,21 @@ public class RetrofitHelper {
             Request original = chain.request();
 
             String cookie = original.header("Cookie");
-            if (cookie == null && mCookieProvider != null) {
+            // 只给 NGA 自己的会话域附凭证。图片子域（img.*）、第三方上传/鉴权域一律不带：
+            // 图片经常走明文，鉴权域（如 app.myauth.us）根本不需要 ngaPassportUid/Cid。
+            // 调用方显式设置了 Cookie 时保持原样，便于单点排查。
+            if (cookie == null && mCookieProvider != null
+                    && ForumUtils.isNgaHost(original.url().host())) {
                 cookie = mCookieProvider.getCookie();
             }
-            Request request = original.newBuilder()
-                    .header("Cookie", cookie)
+            Request.Builder requestBuilder = original.newBuilder()
                     .header("User-Agent", mUserAgent)
                     .header("X-User-Agent", "Nga_Official")
-                    .method(original.method(), original.body())
-                    .build();
-            return chain.proceed(request);
+                    .method(original.method(), original.body());
+            if (cookie != null) {
+                requestBuilder.header("Cookie", cookie);
+            }
+            return chain.proceed(requestBuilder.build());
         });
         builder.addInterceptor(chain -> {
             Request request = chain.request();
@@ -172,8 +177,9 @@ public class RetrofitHelper {
             Logger.d(request.toString());
             return chain.proceed(request);
         });
-        // 网络诊断：记录最终发出的请求行/请求头与响应行/响应头，请求头按原样落盘，含 Cookie 明文。
-        // 只在可调试构建启用，release 包不加载这段拦截器，避免把登录态与正文写进用户手机。
+        // 网络诊断：记录最终发出的请求行/请求头与响应行/响应头，用于逐字段核对接口含义。
+        // 凭证类头（cookie / set-cookie / authorization / proxy-authorization）落盘为 <redacted>，
+        // 其余头原样保留。只在可调试构建启用，release 包不加载这段拦截器。
         if (isNetDiagEnabled()) {
             builder.addInterceptor(chain -> {
                 Request request = chain.request();
@@ -208,14 +214,20 @@ public class RetrofitHelper {
     }
 
     /**
-     * 网络诊断是否启用。默认跟随构建类型：debug 包开启，release 包关闭。
-     * 需要在正式包上临时抓包时，调用 {@link #setNetDiagEnabled(Boolean)} 强制打开，
-     * 排查完必须改回 null，否则会跟着发出去。
+     * 网络诊断是否启用。只在可调试构建生效：release 包即使被 {@link #setNetDiagEnabled(Boolean)}
+     * 打开也不会落盘。
+     *
+     * <p>早期实现里 override 不受构建类型约束，等于留了一个「release 也能把 Cookie 明文写进外部目录」
+     * 的静态开关；现在 override 只在 debuggable 构建上生效，排查完仍然建议改回 null。</p>
      */
     public static boolean isNetDiagEnabled() {
-        if (sNetDiagOverride != null) {
-            return sNetDiagOverride;
+        if (!isDebuggable()) {
+            return false;
         }
+        return sNetDiagOverride == null || sNetDiagOverride;
+    }
+
+    private static boolean isDebuggable() {
         try {
             return (ContextUtils.getContext().getApplicationInfo().flags
                     & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
@@ -225,7 +237,7 @@ public class RetrofitHelper {
     }
 
     /**
-     * 手动覆盖诊断开关，null 表示跟随构建类型。
+     * 手动覆盖诊断开关，null 表示跟随构建类型。只在可调试构建生效。
      */
     public static void setNetDiagEnabled(Boolean enabled) {
         sNetDiagOverride = enabled;
@@ -298,14 +310,16 @@ public class RetrofitHelper {
             sb.append("REQUEST ").append(request.method()).append(' ').append(url).append('\n');
             for (String name : request.headers().names()) {
                 String value = request.header(name);
-                // 请求头按原样落盘，含 Cookie 明文，便于与 PC 端逐字节比对；只在可调试构建写文件
-                sb.append("  ").append(name).append(": ").append(value).append('\n');
+                // Cookie / Authorization 不落明文：诊断文件放在外部私有目录，但一旦被导出、
+                // 或用户把文件发给别人核对，凭证就跟着走了。其余请求头保持原样，便于逐字节比对。
+                sb.append("  ").append(name).append(": ").append(redactHeader(name, value)).append('\n');
             }
             if (response != null) {
                 sb.append("RESPONSE ").append(response.code()).append(' ').append(response.protocol())
                         .append(' ').append(response.message()).append('\n');
                 for (String name : response.headers().names()) {
-                    sb.append("  ").append(name).append(": ").append(response.header(name)).append('\n');
+                    sb.append("  ").append(name).append(": ")
+                            .append(redactHeader(name, response.header(name))).append('\n');
                 }
                 sb.append("  bodyContentLength=").append(bodyLength).append('\n');
             } else {
@@ -329,6 +343,26 @@ public class RetrofitHelper {
         } catch (Throwable ignore) {
         }
         return result;
+    }
+
+    /**
+     * 诊断落盘前把凭证类请求头脱敏。
+     *
+     * <p>诊断文件是要拿出来逐字段核对的，带上 Cookie 明文等于每导出一次就泄露一次登录态。
+     * 这里只保留头名，值统一写成 {@code <redacted>}，需要比对时单独抓包。</p>
+     */
+    private static String redactHeader(String name, String value) {
+        if (name == null) {
+            return value;
+        }
+        String lower = name.toLowerCase(java.util.Locale.US);
+        if ("cookie".equals(lower)
+                || "set-cookie".equals(lower)
+                || "authorization".equals(lower)
+                || "proxy-authorization".equals(lower)) {
+            return "<redacted>";
+        }
+        return value;
     }
 
     private static String classifyUrl(String url) {

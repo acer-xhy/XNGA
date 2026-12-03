@@ -85,6 +85,34 @@ public class StringUtils {
     }
 
     /**
+     * 只转义会开启/结束标签的 {@code <} 和 {@code >}，保留 {@code &} 与引号。
+     *
+     * <p>用在服务端已经做过实体转义的纯文本上（帖子标题、昵称、投票选项）：这些字段里
+     * {@code &amp;} 是常见写法，整体走 {@link #escapeHtml} 会变成 {@code &amp;amp;}，
+     * 用户看到的就是一串实体码。只堵住标签入口已经足够防止注入，文本里的引号不构成语法。</p>
+     */
+    public static String escapeHtmlTag(String text) {
+        if (text == null) {
+            return "";
+        }
+        if (text.isEmpty()) {
+            return text;
+        }
+        StringBuilder sb = new StringBuilder(text.length() + 8);
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '<') {
+                sb.append("&lt;");
+            } else if (c == '>') {
+                sb.append("&gt;");
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
      * 同 {@link #replaceAll}，但可以指定哪些捕获组要先做 HTML 转义再填入。
      *
      * <p>只转义真正进入标签属性或标签文本的组，其余组保持"原样代入"的语义——大量既有调用点

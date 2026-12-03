@@ -767,11 +767,10 @@ private fun AstLinkText(text: String, action: String) {
 /**
  * 表情图的真实像素尺寸。
  *
- * WebView 侧的表情宽度不是统一写死的：模板 `<body onload="modifyEmotionSize()">` 只会给
- * `class='emoticon'` 的图片设宽度，而这个 class 只出现在 ac / a2 两类的 HTML 模板里
- * （见 ForumEmoticonDecoder 的 HTML_EMOTICON_ACNIANG 与 HTML_EMOTICON）。
- * 换句话说：ac / a2 被拉到「表情尺寸」那个值，ng / pst / dt / pg 保持 PNG 原尺寸。
- * 原生要照抄这个结果，就必须知道原图多大，所以这里按 assets 路径读一次并缓存。
+ * WebView 侧的表情宽度不是统一写死的：只有 ac / a2 会被 `ForumEmoticonDecoder` 在构建期
+ * 写成内联 `width`（「表情尺寸」那个值），因为 `class='emoticon'` 只出现在 ac / a2 的
+ * HTML 模板里；ng / pst / dt / pg 一直是 PNG 原尺寸。原生要照抄这个结果，就必须知道原图多大，
+ * 所以这里按 assets 路径读一次并缓存。
  */
 private object StickerMetrics {
 
@@ -805,8 +804,8 @@ internal fun buildInlineText(nodes: List<NgaNode>): InlineTextResult {
     collectStickerAssets(nodes, stickerAssets)
 
     // WebView 侧的表情尺寸规则（实测对齐）：
-    //   ac / a2 —— script.js 把 width 设成表情尺寸，height 由浏览器按原图比例算；
-    //   其它分类 —— 没有 emoticon class，保持 PNG 原宽高。
+    //   ac / a2 —— ForumEmoticonDecoder 在构建期把内联 width 写成表情尺寸，height 由浏览器按原图比例算；
+    //   其它分类 —— 模板里没有 width，保持 PNG 原宽高。
     // Compose 的内联占位必须给出确定的宽高，所以这里把两种规则都算成具体 dp。
     val emoticonSize = config.emoticonSize.coerceAtLeast(1)
     val inlineContent = stickerAssets.mapValues { (key, assetPath) ->

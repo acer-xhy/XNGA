@@ -1,45 +1,70 @@
 //投票显示=================
+// 选项标题来自发帖人，拼 innerHTML 前必须转义。
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]
+    })
+}
+function num(v, d) {
+    var n = parseInt(v, 10)
+    return isNaN(n) ? d : n
+}
+function isKey(k) {
+    return /^\d+$/.test(String(k))
+}
 function vote(tid, x) {
-    var sum = 0, vsum = 0, usum = 0, w = window, id = 'vote' + Math.random(), type = 'radio'
+    var sum = 0, vsum = 0, usum = 0, id = 'vote' + Math.random(), type = 'radio'
 
-    s = x.split('~')
-    if (s.length == 1)
+    tid = num(tid, 0)
+    var s = String(x).split('~')
+    if (s.length == 1) {
         x = s
-    else {
+    } else {
         var v = {}
-        for (var i = 0; i < s.length; i += 2)
+        for (var i = 0; i + 1 < s.length; i += 2)
             v[s[i]] = s[i + 1]
         x = v
     }
+    // type / 数值字段全部走 parseInt：这些值会拼进 onclick 的参数列表，不能直接信服务端字符串。
+    var voteType = x.type == 2 ? 2 : (x.type == 3 ? 3 : 1)
+    x.type = String(voteType)
+    x.max_select = num(x.max_select, 1)
+    x.min = num(x.min, 0)
+    x.max = num(x.max, 0)
+    x.end = num(x.end, 0)
+    x.done = x.done == null ? '' : String(x.done)
     if (x.max_select > 1)
         type = 'checkbox'
 
     for (var k in x) {
-        if (!parseInt(k, 10))
+        if (!isKey(k))
             continue;
-        var y = x['_' + k].split(',')
-        x[k] = [x[k], parseInt(y[0], 10), parseInt(y[1], 10)]
-        usum = parseInt(y[2], 10)
+        var raw = x['_' + k]
+        if (raw == null)
+            continue
+        var y = String(raw).split(',')
+        x[k] = [x[k], num(y[0], 0), num(y[1], 0)]
+        usum = num(y[2], 0)
         sum += x[k][1]
         if (y[1])
             vsum += x[k][2]
     }
-    var name = x.type == 1 ? '投注' : '投票',nametitle = x.type == 1 ? '投注(输入框中只能输入数字哦)' : '投票', atv = true, txt = "<h4 class='silver'>" + nametitle + "</h4><table id='" + id + "'><tbody>"
-    if (x.end != null) {
+    var name = voteType == 1 ? '投注' : '投票', nametitle = voteType == 1 ? '投注(输入框中只能输入数字哦)' : '投票', atv = true, txt = "<h4 class='silver'>" + nametitle + "</h4><table id='" + id + "'><tbody>"
+    if (x.end > 0) {
         if (x.end < Math.round(new Date().getTime() / 1000))
             atv = false;
     }
     for (var k in x) {
-        if (!parseInt(k, 10))
+        if (!isKey(k))
             continue;
-        txt += "<tr><td>" + x[k][0] + "</td>";
+        txt += "<tr><td>" + esc(x[k][0]) + "</td>";
         if (atv) {
-            if (x.type == 1)
+            if (voteType == 1)
                 txt += "<td><input name='" + k + "' value='' title='如投注此项则在此填入投注数量' type='number' style='width:2em'/></td>"
             else
                 txt += "<td><input type='" + type + "' name='vote" + tid + "' value='" + k + "'/></td>"
         }
-        if (!atv && x.type == 1 && !x.done) {
+        if (!atv && voteType == 1 && !x.done) {
             txt += "<td><input type='" + type + "' name='vote" + tid + "' value='" + k + "'/></td>"
         }
         if (x.done) {
@@ -49,14 +74,14 @@ function vote(tid, x) {
                 txt += "<td></td>"
         }
         txt += "<td><b>" + x[k][1] + "人("+ ((sum) ? Math.round(x[k][1] / sum * 10000)/100 : 0) + "%)</b></td>"
-        if (x.type == 1) {
+        if (voteType == 1) {
             txt += "<td><b>投注" + x[k][2] + "("+((vsum) ? Math.round(x[k][2] / vsum * 10000)/100 : 0) + "%)</b></td>"
         }
         txt += '</tr>'
     }
     txt += "</tbody></table><div> "
 
-    if (x.type == 1)
+    if (voteType == 1)
         txt += "投注<a href='javascript:void(0)' class='b' onclick='alert(\"10000铜币=100银币=1金币\")'>铜币</a> 最少" + x.min + " 最多" + x.max + " 最多投注" + x.max_select + "项"
     else
         txt += "最多选择" + x.max_select + "项"
@@ -64,18 +89,18 @@ function vote(tid, x) {
     if (usum)
         txt += " 共计" + usum + "人";
 
-    txt += " 共计" + sum + (x.type == 1 ? "次投注" : "票");
+    txt += " 共计" + sum + (voteType == 1 ? "次投注" : "票");
 
-    if (x.type == 1)
+    if (voteType == 1)
         txt += " 共计投注" + vsum + "铜币";
 
     if (x.end)
         txt += " 结束时间 " + this.time2date(x.end, 'Y-m-d H:i')
 
     if (atv)
-        txt += "<br/><button type='button' onclick='submit(" + tid + "," + x.type + "," + x.max_select + "," + x.min + "," + x.max + "," + x.end + ")'>" + name + "</button> "
+        txt += "<br/><button type='button' onclick='submit(" + tid + "," + voteType + "," + x.max_select + "," + x.min + "," + x.max + "," + x.end + ")'>" + name + "</button> "
 
-    if (!atv && x.type == 1 && !x.done)
+    if (!atv && voteType == 1 && !x.done)
         txt += "<br/><button type='button' onclick='submitSettle(" + tid + ")'>结算</button> (勾选判定为\"赢\"的选项)"
 
     document.getElementById("votec").innerHTML = '<div>' + txt + '</div></div>'

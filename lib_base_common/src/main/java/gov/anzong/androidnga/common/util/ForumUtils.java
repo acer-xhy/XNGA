@@ -48,6 +48,54 @@ public class ForumUtils {
     }
 
     /**
+     * 当前构建下允许附带登录 Cookie 的主机名。
+     *
+     * <p>域表是唯一的权威来源：NGA 换镜像时只改 {@code R.array.nga_domain_no_http}，
+     * 这里自动跟着变。另写一份硬编码白名单的后果是换域名后 Cookie 不再附加，
+     * 表现为「所有需要登录的接口静默变成未登录」。</p>
+     */
+    private static final String[] FALLBACK_NGA_HOSTS = {
+            "bbs.nga.cn", "nga.178.com", "ngabbs.com"
+    };
+
+    /**
+     * 判断 host 是否属于会话域，只有这些域才允许收到 Cookie。
+     *
+     * <p>使用精确匹配而不是后缀匹配：{@code img.nga.178.com}、{@code img.nga.cn}
+     * 这类图片子域不能拿到登录凭证（图片经常走明文，且不需要鉴权）。
+     * 精确匹配也天然排除了 {@code evilnga.cn} 这种伪造域。</p>
+     */
+    public static boolean isNgaHost(String host) {
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+        String[] domains;
+        try {
+            domains = ContextUtils.getContext().getResources()
+                    .getStringArray(R.array.nga_domain_no_http);
+        } catch (Throwable t) {
+            // 请求发出前 Context 一定已初始化；这里只是兜底，避免读不到资源时把登录态一起丢掉。
+            domains = FALLBACK_NGA_HOSTS;
+        }
+        return isNgaHost(host, domains);
+    }
+
+    /**
+     * 纯函数版本，便于单元测试；域名比较忽略大小写。
+     */
+    public static boolean isNgaHost(String host, String[] domains) {
+        if (host == null || domains == null) {
+            return false;
+        }
+        for (String domain : domains) {
+            if (domain != null && host.equalsIgnoreCase(domain)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 取域名下标。老版本存的是 5 项表的下标，这里换算成新表下标并落盘；
      * 存量值非法或越界时回落到默认项，避免直接拿它去索引数组时越界。
      */

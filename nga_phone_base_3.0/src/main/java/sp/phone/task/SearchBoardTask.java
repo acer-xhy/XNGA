@@ -21,7 +21,10 @@ public class SearchBoardTask {
     public static void execute(String boardName, OnSimpleHttpCallBack<BoardEntity> callBack) {
         RetrofitHelper.getInstance()
                 .getService()
-                .get("http://bbs.nga.cn/forum.php?&__output=8&key=" + StringUtils.encodeUrl(boardName, "gbk"))
+                // 必须是 https：这个请求会带上登录 cookie（RetrofitHelper 的 Cookie 拦截器），
+                // 走明文等于把 ngaPassportUid/ngaPassportCid 直接交给链路上的任何人。
+                // 同域同接口的 read.php?__output=8 一直跑在 https 上，换协议不改变服务端行为。
+                .get("https://bbs.nga.cn/forum.php?&__output=8&key=" + StringUtils.encodeUrl(boardName, "gbk"))
                 .subscribeOn(Schedulers.io())
                 .observeOn(Schedulers.io())
                 .map(s -> {

@@ -8,6 +8,8 @@ import java.util.regex.Pattern;
 
 import com.client.androidnga.core.data.html.HtmlData;
 
+import gov.anzong.androidnga.base.util.StringUtils;
+
 /**
  * Created by Justwen on 2018/8/28.
  */
@@ -52,13 +54,16 @@ public class HtmlVoteBuilder implements IHtmlBuild {
 
                 if (isInteger(key)) {
                     if (voteType == null || voteType.equals("1")) {
-                        resultHtml.append("<div>").append(voteMap.get(key)).append("&emsp;");
+                        // 选项标题是发帖人写的，直接拼进 div 等于给标签入口。
+                        resultHtml.append("<div>")
+                                .append(StringUtils.escapeHtmlTag(voteMap.get(key)))
+                                .append("&emsp;");
                         String[] voteDataValues = voteMap.get("_" + key).split(",");
                         resultHtml.append(voteDataValues[0]).append("人</div>");
                     } else if (voteType.equals("2")) {
                         resultHtml.append("总分：").append(getVoteScore(voteMap, key)[0]).append("分<br/>共计").append(getVoteScore(voteMap, key)[1]).append("人评分</div>");
                     } else if (voteType.equals("3")) {
-                        resultHtml.append("总分：").append(voteMap.get(key)).append("</div>");
+                        resultHtml.append("总分：").append(StringUtils.escapeHtmlTag(voteMap.get(key))).append("</div>");
                     }
                 }
             }
