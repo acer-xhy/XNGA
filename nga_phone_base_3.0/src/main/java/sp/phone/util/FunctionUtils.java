@@ -325,7 +325,12 @@ public class FunctionUtils {
         HtmlData htmlData = HtmlData.create(row.signature, Utils.getNGAHost());
         // 签名页也关了 JS，表情宽度改由内联样式给出。
         htmlData.setEmotionSize(PhoneConfiguration.getInstance().getEmoticonSize());
-        String ngaHtml = ForumDecoder.decode(row.signature, htmlData);
+        // 服务端对「没有签名」的楼层可能直接不下发 signature 字段，此时 row.signature 为 null；
+        // ForumDecoder.decode 的入参是非空 String，传 null 会直接 NPE（release 下表现为
+        // 「查看签名」闪退）。没有签名就跳过解码，交给下面的 alterInfo / [隐藏] 兜底。
+        String ngaHtml = StringUtils.isEmpty(row.signature)
+                ? null
+                : ForumDecoder.decode(row.signature, htmlData);
         if (StringUtils.isEmpty(ngaHtml)) {
             ngaHtml = row.alterInfo;
         }
