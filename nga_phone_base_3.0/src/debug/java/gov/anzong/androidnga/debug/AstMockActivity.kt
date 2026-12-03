@@ -21,8 +21,8 @@ import gov.anzong.androidnga.common.PreferenceKey
 /**
  * Debug-only 的 AST 渲染验收页。
  *
- * 启动方式：
- * adb shell am start -n gov.anzong.androidnga.debug/gov.anzong.androidnga.debug.AstMockActivity
+ * 启动方式（斜杠左边是装机包名，右边是组件类名，别混）：
+ * adb shell am start -n com.xhy.ngaclient.debug/gov.anzong.androidnga.debug.AstMockActivity
  *
  * 页面会把 [NgaAstMockData.cases] 全部渲染出来；顶部状态说明该 case 是否会被
  * 生产策略直接走原生，还是只做容错预览、实际会回退 WebView。

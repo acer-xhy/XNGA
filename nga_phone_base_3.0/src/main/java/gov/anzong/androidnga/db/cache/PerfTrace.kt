@@ -14,7 +14,8 @@ import java.util.Locale
  * 只能把时间戳写进应用外部私有目录再 `adb pull`。
  *
  * 落盘：`/sdcard/Android/data/<包名>/files/perf/pageload.log`，一行一个事件。
- * 取数：`adb pull /sdcard/Android/data/gov.anzong.androidnga/files/perf/pageload.log`。
+ * 取数：`adb pull /sdcard/Android/data/com.xhy.ngaclient.debug/files/perf/pageload.log`
+ * （release 包把路径里的包名换成 `com.xhy.ngaclient`）。
  *
  * 每行固定格式，方便直接算差值：
  * `ts=123456789 thread=main ev=setData.begin tid=48010963 page=2 extra=...`
