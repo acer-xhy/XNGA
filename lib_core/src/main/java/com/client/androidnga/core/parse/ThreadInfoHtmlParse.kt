@@ -41,6 +41,20 @@ class ThreadInfoHtmlParse {
         /** 数组结束后紧跟的第一个字符串参数就是 pid */
         private val ATTACH_PID = Regex("^\\s*,\\s*'(\\d+)'")
 
+        /**
+         * 赞数在网页里不是独立标签，而是塞在楼层按钮脚本的参数里：
+         * `commonui.postArg.proc(1, ..., '0,104,0', '22', ...)`。
+         *
+         * js_read.js 的参数表把这个位置叫 `recommend`，注释写「推荐值,支持,反对」，
+         * 取用时 `m.score = i[1]`、`m.score_2 = i[2]`，界面上那对点赞/反对按钮的数字就是它。
+         * 实测与 app_api 的 `vote_good` 逐楼一致（19 / 104 / 78 / 31 …）。
+         *
+         * 只认「引号包起来的三段数字」这一种形态：正文里出现的数字都在 html 转义与 ubbcode 里，
+         * 不会被这条正则命中。
+         */
+        private val VOTE_TRIPLE =
+            Regex("commonui\\.postArg\\.proc\\([\\s\\S]{0,800}?'-?\\d+,(-?\\d+),(-?\\d+)'")
+
         @JvmStatic
         @JvmOverloads
         fun parse(
@@ -51,6 +65,15 @@ class ThreadInfoHtmlParse {
         ): ThreadInfo? {
             return ThreadInfoHtmlParse().parseHtml(html, config, page, tid)
         }
+
+        /**
+         * 从一层楼的片段里取赞数。
+         *
+         * 取不到推荐值时返回 0：与改动前一致，不会把「本来没有」写成别的数字。
+         */
+        @JvmStatic
+        internal fun parseScore(segment: String): Int =
+            VOTE_TRIPLE.find(segment)?.groupValues?.get(1)?.toIntOrNull() ?: 0
     }
 
     fun parseHtml(html: String, config: IHtmlConfigService?, page: Int, tid: Int): ThreadInfo? {
@@ -170,6 +193,8 @@ class ThreadInfoHtmlParse {
                 ?: ""
             val content = parseContent(rowPart)
             val fromClient = firstGroup(segment, "postArg\\.proc[\\s\\S]*?'(\\d+ [^'\\n]{0,24})'")
+            // 赞数：网页把「推荐值,支持,反对」写成一层楼的脚本参数，支持数才是界面上那个赞
+            val score = parseScore(segment)
 
             val postBean = ThreadPostBean().apply {
                 this.tid = tid
@@ -180,6 +205,8 @@ class ThreadInfoHtmlParse {
                 this.content = content
                 this.postdate = postDate
                 this.from_client = fromClient
+                // 不读这一项，回退到网页解析时整页赞数恒为 0，而且会被原样写进缓存，刷新也不恢复
+                this.score = score
                 this.lou = resolveLou(anchorLou, currentPage, pageSize, index)
                 this.level = null
                 this.alterinfo = null
