@@ -59,6 +59,21 @@ class ImageSizesPersistenceTest {
     }
 
     @Test
+    fun decodeRepairsStaleSizeWithEncodedOne() {
+        // 老版本正则把 `sg`（1024）读成 `g`（16）后落库的错值：读回来必须以文件名编码为准；
+        // 编码算不出来的外站图仍用库里记的测量值
+        val restored = CacheEntityMapper.decodeImageSizes(
+            """{"./mon_202612/02/-7Q70-3bp6K1uT3cSsg-ko.jpg":"16,744","https://user-file.nga.cn/x.jpg":"1080,2400"}"""
+        )
+
+        assertEquals(
+            ImageDimension(1024, 744),
+            restored["./mon_202612/02/-7Q70-3bp6K1uT3cSsg-ko.jpg"]
+        )
+        assertEquals(ImageDimension(1080, 2400), restored["https://user-file.nga.cn/x.jpg"])
+    }
+
+    @Test
     fun mapToEntityAndBackKeepsSizes() {
         val source = post(
             pid = 889288359,

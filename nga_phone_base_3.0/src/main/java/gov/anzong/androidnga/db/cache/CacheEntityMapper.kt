@@ -9,6 +9,7 @@ import com.client.androidnga.core.data.model.ThreadBasicInfo
 import com.client.androidnga.core.data.model.ThreadInfo
 import com.client.androidnga.core.data.model.ThreadPageInfo
 import com.client.androidnga.core.data.model.ThreadPostInfo
+import com.client.androidnga.core.image.NgaImageSize
 import gov.anzong.androidnga.account.AccountDataScope
 
 /**
@@ -270,7 +271,14 @@ object CacheEntityMapper {
         return if (encoded.isEmpty()) null else JSON.toJSONString(encoded)
     }
 
-    /** [encodeImageSizes] 的反向：单个键值坏掉只丢那一条，不影响其余尺寸 */
+    /**
+     * [encodeImageSizes] 的反向：单个键值坏掉只丢那一条，不影响其余尺寸。
+     *
+     * 文件名里能算出尺寸的图**以编码为准**，库里存的值只用来补编码算不出来的（外站图）。
+     * 原因：老版本的尺寸正则把「宽度编码以 s 开头」的宽度吞掉一位（`T3cSsg-ko` 的
+     * `sg`=1024 被读成 `g`=16），这类错值一旦落库就不会再被加载回调覆盖（`recordLoadedSize`
+     * 只在没有有效值时写），只能在读的时候纠正一次，下次落库自然写回正确值。
+     */
     internal fun decodeImageSizes(json: String?): MutableMap<String, ImageDimension> {
         if (json.isNullOrBlank()) return mutableMapOf()
         val raw = runCatching {
@@ -279,7 +287,12 @@ object CacheEntityMapper {
         val result = LinkedHashMap<String, ImageDimension>(raw.size)
         for ((url, value) in raw) {
             if (url.isEmpty()) continue
-            val dimension = ImageDimension.decode(value) ?: continue
+            val encoded = NgaImageSize.fromUrl(url)
+            val dimension = if (encoded != null) {
+                ImageDimension(encoded[0], encoded[1])
+            } else {
+                ImageDimension.decode(value) ?: continue
+            }
             result[url] = dimension
         }
         return result

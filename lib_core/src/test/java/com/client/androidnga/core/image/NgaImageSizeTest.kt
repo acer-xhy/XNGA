@@ -31,6 +31,21 @@ class NgaImageSizeTest {
     }
 
     @Test
+    fun parsesWidthCodeStartingWithS() {
+        // 实测 1024x744（tid=48024659 0 楼第三张）：缩写段是 `sg-ko`，宽度编码以 s 开头。
+        // 贪婪的裁剪模式段会把分隔符 S 当成普通字符吃掉，再拿宽度里的 s 顶替，读成 16x744
+        assertArrayEquals(
+            intArrayOf(1024, 744),
+            NgaImageSize.fromUrl("./mon_202612/02/-7Q70-3bp6K1uT3cSsg-ko.jpg")
+        )
+        // 同一张图补上域名、换大写扩展名也不能变
+        assertArrayEquals(
+            intArrayOf(1024, 744),
+            NgaImageSize.fromUrl("https://img.nga.cn/attachments/mon_202612/02/-7Q70-3bp6K1uT3cSsg-ko.JPG")
+        )
+    }
+
+    @Test
     fun parsesThreeCharacterSide() {
         assertArrayEquals(
             intArrayOf(1320, 1456),
