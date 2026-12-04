@@ -310,7 +310,9 @@ public class CacheSyncTask {
             state = State.NEW_ROWS;
         } else if (localLastPost > 0 && remoteLastPost > localLastPost) {
             state = State.NEW_REPLY;
-        } else if (localLastModify > 0 && remoteLastModify != localLastModify) {
+        } else if (localLastModify > 0 && remoteLastModify > 0 && remoteLastModify != localLastModify) {
+            // lastmodify 为 0 表示「本次没拿到这个信号」：网页通道没有线程级修改时间，app_api 两个时间都没有。
+            // 0 不等于「服务端的时间是 0」，拿它去比只会每次都判「有修改」，所以只在两侧都有值时比较。
             state = State.MODIFIED;
         } else {
             state = State.UNCHANGED;

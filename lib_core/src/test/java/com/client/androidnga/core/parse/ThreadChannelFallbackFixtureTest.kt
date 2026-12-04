@@ -119,4 +119,47 @@ class ThreadChannelFallbackFixtureTest {
             }
         }
     }
+
+    /**
+     * 帖子级版本信号（最后回复时间 / 最后修改时间）在三条通道里的分布不一样，这里把它钉住：
+     *
+     * | 通道 | lastPost | lastModify |
+     * | --- | --- | --- |
+     * | JSON `__output=8` | `__T.lastpost` | `__T.lastmodify` |
+     * | 网页 `read.php` | `postArg.setDefault` 第 12 位（与 `replies` 相邻） | 没有（页面里连「编辑」字样都没有） |
+     * | app_api | 没有（只有页级的 `postdatetimestamp`） | 没有 |
+     *
+     * 网页这份以前一律写 0，看着像「服务端没给」，实际是解析器没读——和赞数漏读是同一类错误。
+     * 断言分两层：网页必须读出与 JSON 相同的 lastPost；app_api 两个都必须是 0，一旦哪天服务端补了字段，
+     * 这条会红，提醒我们去补解析，而不是继续当「没有」。
+     */
+    @Test
+    fun versionSignalFollowsItsChannel() {
+        for (case in cases()) {
+            val tid = case.getIntValue("tid")
+            val channels = case.getJSONObject("channels")
+
+            val htmlInfo = ThreadInfoHtmlParse.parse(fixture(case, "html"), null, 1, tid)!!
+            assertNotNull("tid=$tid 网页通道应带 pageInfo", htmlInfo.pageInfo)
+            assertTrue(
+                "tid=$tid 网页通道的 lastPost 必须从 postArg.setDefault 读出来，不能留 0",
+                htmlInfo.pageInfo!!.lastPost > 0
+            )
+            assertEquals("tid=$tid 网页通道没有线程级修改时间", 0, htmlInfo.pageInfo!!.lastModify)
+
+            // JSON 完整时，两条通道的 lastPost 必须逐值相同（同一帖、同一时刻）
+            if (channels.getJSONObject("json").getString("state") == "complete") {
+                val jsonInfo = ThreadInfoParse.parse(fixture(case, "json"), null)!!
+                assertEquals(
+                    "tid=$tid 网页与 JSON 的 lastPost 应一致",
+                    jsonInfo.pageInfo!!.lastPost,
+                    htmlInfo.pageInfo!!.lastPost
+                )
+            }
+
+            val appInfo = ThreadInfoAppParse.parse(fixture(case, "app_api"), null)!!
+            assertEquals("tid=$tid app_api 没有 lastPost", 0, appInfo.pageInfo!!.lastPost)
+            assertEquals("tid=$tid app_api 没有 lastModify", 0, appInfo.pageInfo!!.lastModify)
+        }
+    }
 }

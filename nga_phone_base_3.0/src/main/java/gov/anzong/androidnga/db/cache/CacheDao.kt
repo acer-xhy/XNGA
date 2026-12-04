@@ -211,10 +211,15 @@ interface CacheDao {
      * 这是「点开缓存帖只发 1 个请求就知道整帖有没有变」的落地：下次进来比对
      * remoteRows（有没有新楼）、remoteLastPost（有没有新回复）、remoteLastModify（整帖有没有被改过）。
      * 写入时机只有真正拿到服务端响应那次，浏览留存不带这些值，不会误更新。
+     *
+     * lastModify / lastPost 传 0 表示「这次没拿到这个信号」：网页通道没有线程级修改时间、app_api 两个时间都没有。
+     * 这时保留库里的旧值，不能拿 0 覆盖——覆盖之后「有新回复」就永远判不出来了。
      */
     @Query(
-        "UPDATE cache_topic SET remoteRows = :rows, remoteLastModify = :lastModify, " +
-                "remoteLastPost = :lastPost, pageCapacity = :capacity, lastCheckedAt = :checkedAt " +
+        "UPDATE cache_topic SET remoteRows = :rows, " +
+                "remoteLastModify = CASE WHEN :lastModify > 0 THEN :lastModify ELSE remoteLastModify END, " +
+                "remoteLastPost = CASE WHEN :lastPost > 0 THEN :lastPost ELSE remoteLastPost END, " +
+                "pageCapacity = :capacity, lastCheckedAt = :checkedAt " +
                 "WHERE uid = :uid AND tid = :tid"
     )
     fun updateRemoteHeader(

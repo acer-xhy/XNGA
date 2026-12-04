@@ -107,8 +107,11 @@ class ThreadInfoHtmlParse {
                 digest = 0,
                 fid = meta.fid,
                 jdata = null,
+                // 网页没有线程级的「最后修改时间」：整张页面里既没有这个字段，也没有任何可用的时间标记
+                // （「本帖最后由…编辑」只出现在被编辑过的楼层上，是楼层级时间）。写 0，由缓存检查按「未知」处理。
                 lastmodify = 0,
-                lastpost = 0,
+                // 最后回复时间有：与 replies 同出 `postArg.setDefault`，不读它就是白丢一个版本信号
+                lastpost = meta.lastPost,
                 lastposter = null,
                 locked = 0,
                 post_misc_var = null,
@@ -521,6 +524,9 @@ class ThreadInfoHtmlParse {
         var authorid = 0
         var type = 0
         var replies = 0
+
+        /** 帖子最后回复时间（Unix 秒）。与 replies 同出 `postArg.setDefault`，是线程级的，同一帖每一页都一样 */
+        var lastPost = 0
         var currentPage = 0
         var totalPages = 0
         var pageSize = DEFAULT_PAGE_SIZE
@@ -550,6 +556,10 @@ class ThreadInfoHtmlParse {
             meta.authorid = args.getOrNull(3)?.toIntOrNull() ?: 0
             meta.type = args.getOrNull(10)?.toIntOrNull() ?: 0
             meta.replies = args.getOrNull(11)?.toIntOrNull() ?: 0
+            // 第 12 位是帖子最后回复时间，第 13 位是本轮格数。
+            // 实测（tid 48033369 第 1 页 / 第 6 页，tid 48031199 第 1 页）与 JSON `__T.lastpost` 逐值相同，
+            // 且末页的 lastpost 正好等于该页最后一楼的时间 —— 是线程级时间，不是本页最后一楼的时间。
+            meta.lastPost = args.getOrNull(12)?.toIntOrNull() ?: 0
         }
         // 最后一页的实参是"本页楼层数"（不是每页楼层数），每页固定按 20 楼换算即可
         if (meta.pageSize < DEFAULT_PAGE_SIZE) {
