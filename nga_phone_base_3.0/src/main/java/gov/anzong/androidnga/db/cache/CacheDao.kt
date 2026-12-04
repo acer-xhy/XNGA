@@ -214,9 +214,13 @@ interface CacheDao {
      *
      * lastModify / lastPost 传 0 表示「这次没拿到这个信号」：网页通道没有线程级修改时间、app_api 两个时间都没有。
      * 这时保留库里的旧值，不能拿 0 覆盖——覆盖之后「有新回复」就永远判不出来了。
+     *
+     * rows 同样按「0 = 未知」处理：网页通道 replies 缺失时只能按页数估算（ThreadInfo.rowsExact = false），
+     * 估算值不能覆盖库里已经记下的真实楼层总数，否则 expectedPages 与「有新楼层」的判定会一起跑偏。
      */
     @Query(
-        "UPDATE cache_topic SET remoteRows = :rows, " +
+        "UPDATE cache_topic SET " +
+                "remoteRows = CASE WHEN :rows > 0 THEN :rows ELSE remoteRows END, " +
                 "remoteLastModify = CASE WHEN :lastModify > 0 THEN :lastModify ELSE remoteLastModify END, " +
                 "remoteLastPost = CASE WHEN :lastPost > 0 THEN :lastPost ELSE remoteLastPost END, " +
                 "pageCapacity = :capacity, lastCheckedAt = :checkedAt " +

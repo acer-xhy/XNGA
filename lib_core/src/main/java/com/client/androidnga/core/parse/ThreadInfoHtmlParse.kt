@@ -136,18 +136,20 @@ class ThreadInfoHtmlParse {
         )
 
         val threadInfo = ThreadInfoParse().parseThreadInfo(html, threadBean, config) ?: return null
-        // 网页只给出当前页的楼层；这里按 replies / 总页数估算出来的 totalRows 不是准确值，
-        // 只够用来算分页上限，不能拿去判断「哪些 lou 被删了」，所以标记成不可信。
+        // 网页只给出当前页的楼层，判断不了「哪些 lou 被删了」，所以行数一律标成不可信。
         threadInfo.rowsTrusted = false
-        // 网页只给出当前页的楼层；总楼层数优先取 postArg.setDefault 的 replies（与 JSON 的 __ROWS 完全一致），
+        // 总楼层数优先取 postArg.setDefault 的 replies（与 JSON 的 __ROWS 完全一致），
         // 取不到时按 __PAGE 里的总页数估算，保证分页不会少。
+        // 有 replies 时是精确值（写缓存当基线用），估算值不是，所以单独标一个 rowsExact——
+        // 不能拿 rowsTrusted 代替：它管的是「能不能判删楼」，这里管的是「能不能当楼层总数基线」。
         threadInfo.totalRows = when {
-            meta.replies > 0 -> meta.replies + 1
+            meta.hasReplies -> meta.replies + 1
             meta.totalPages > 0 && currentPage >= meta.totalPages ->
                 (meta.totalPages - 1) * meta.pageSize + posts.size
             meta.totalPages > 0 -> meta.totalPages * meta.pageSize
             else -> posts.size
         }
+        threadInfo.rowsExact = meta.hasReplies
         return threadInfo
     }
 
@@ -525,6 +527,14 @@ class ThreadInfoHtmlParse {
         var type = 0
         var replies = 0
 
+        /**
+         * 是否真的从 `postArg.setDefault` 读到了 replies。
+         *
+         * 不能用 `replies > 0` 代替：0 回复的帖子 replies 就是 0，这时「replies + 1 = 1 楼」依然是精确值；
+         * 只有整段参数缺失（下标 11 取不到）才算拿不到，才要走总页数估算。
+         */
+        var hasReplies = false
+
         /** 帖子最后回复时间（Unix 秒）。与 replies 同出 `postArg.setDefault`，是线程级的，同一帖每一页都一样 */
         var lastPost = 0
         var currentPage = 0
@@ -556,6 +566,8 @@ class ThreadInfoHtmlParse {
             meta.authorid = args.getOrNull(3)?.toIntOrNull() ?: 0
             meta.type = args.getOrNull(10)?.toIntOrNull() ?: 0
             meta.replies = args.getOrNull(11)?.toIntOrNull() ?: 0
+            // 下标 11 是真的存在才算拿到 replies：0 回复也是精确值，只有整段缺失才要走估算
+            meta.hasReplies = args.getOrNull(11)?.toIntOrNull() != null
             // 第 12 位是帖子最后回复时间，第 13 位是本轮格数。
             // 实测（tid 48033369 第 1 页 / 第 6 页，tid 48031199 第 1 页）与 JSON `__T.lastpost` 逐值相同，
             // 且末页的 lastpost 正好等于该页最后一楼的时间 —— 是线程级时间，不是本页最后一楼的时间。

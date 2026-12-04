@@ -33,6 +33,8 @@ class ThreadInfoAppParse {
             returnedRows = threadBean.result.size
             pageCapacity = threadBean.perPage
             rowsTrusted = true
+            // vrows 是服务端给的楼层位置总数，精确值，可以当缓存基线
+            rowsExact = true
             pageInfo = parsePageInfo(threadBean)
             postInfoList = parsePostInfoList(threadBean, basicInfo, config)
 

@@ -162,4 +162,66 @@ class ThreadChannelFallbackFixtureTest {
             assertEquals("tid=$tid app_api 没有 lastModify", 0, appInfo.pageInfo!!.lastModify)
         }
     }
+
+    /**
+     * 楼层总数的「精确 / 估算」跟着通道走，且和 `rowsTrusted`（能不能判删楼）是两件事：
+     *
+     * - 网页有 `replies` 时 `totalRows = replies + 1`，与 JSON `__ROWS` 逐值一致 → `rowsExact = true`，
+     *   但 `rowsTrusted` 仍是 false（删楼不补位，这个数判不了删除）；
+     * - 网页取不到 `replies`（只能按总页数估）→ `rowsExact = false`，这种值不许写进缓存当基线；
+     * - JSON / app_api 本来就是服务端给的精确值。
+     */
+    @Test
+    fun rowsExactFollowsItsChannel() {
+        for (case in cases()) {
+            val tid = case.getIntValue("tid")
+            val channels = case.getJSONObject("channels")
+
+            val htmlInfo = ThreadInfoHtmlParse.parse(fixture(case, "html"), null, 1, tid)!!
+            assertTrue("tid=$tid 网页通道读到了 replies，行数应是精确值", htmlInfo.rowsExact)
+            assertTrue("tid=$tid 网页行数仍不能用来判删楼", !htmlInfo.rowsTrusted)
+
+            if (channels.getJSONObject("json").getString("state") == "complete") {
+                val jsonInfo = ThreadInfoParse.parse(fixture(case, "json"), null)!!
+                assertTrue("tid=$tid JSON 行数是精确值", jsonInfo.rowsExact)
+                assertEquals(
+                    "tid=$tid 网页与 JSON 的楼层总数应一致",
+                    jsonInfo.totalRows,
+                    htmlInfo.totalRows
+                )
+            }
+
+            val appInfo = ThreadInfoAppParse.parse(fixture(case, "app_api"), null)!!
+            assertTrue("tid=$tid app_api 行数是精确值", appInfo.rowsExact)
+        }
+    }
+
+    /**
+     * 网页拿不到 `replies`（`postArg.setDefault` 参数不足 12 位）时，只能按总页数估算，
+     * 这种估算值必须被标成不可当基线——否则缓存里的真实楼层总数会被估算值覆盖。
+     */
+    @Test
+    fun htmlWithoutRepliesIsNotExact() {
+        val case = cases().first { it.getIntValue("tid") == 48031199 }
+        val html = fixture(case, "html")
+        // 只保留前 11 位参数：下标 11（replies）取不到，逼它走总页数估算
+        val truncatedArgs = html.replace(
+            Regex("commonui\\.postArg\\.setDefault\\(([\\s\\S]*?)\\)"),
+            "commonui.postArg.setDefault(-7,0,48031199,0,0,0,0,-7,0,0,0)"
+        )
+        assertTrue("替换应命中 setDefault 参数", truncatedArgs != html)
+
+        val info = ThreadInfoHtmlParse.parse(truncatedArgs, null, 1, 48031199)!!
+        assertTrue("拿不到 replies 时行数不能算精确值", !info.rowsExact)
+        assertTrue("估算出来的行数仍要够分页用", info.totalRows > 0)
+        assertTrue("估算值不能比本页实际楼数还少", info.totalRows >= info.postInfoList.size)
+
+        // 同一份页面的精确值（replies + 1）与估算值必须不同：正因为不同，才不能拿估算值覆盖缓存基线
+        val exact = ThreadInfoHtmlParse.parse(html, null, 1, 48031199)!!
+        assertTrue("原文应能读出精确行数", exact.rowsExact)
+        assertTrue(
+            "估算值与精确值应不同（否则这条用例证明不了风险）",
+            info.totalRows != exact.totalRows
+        )
+    }
 }

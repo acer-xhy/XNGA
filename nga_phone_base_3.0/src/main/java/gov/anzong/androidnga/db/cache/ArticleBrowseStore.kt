@@ -87,13 +87,16 @@ object ArticleBrowseStore {
         val uid = AccountDataScope.currentUid()
         // 浏览一页就等同缓存这一页：索引按「已缓存」写，列表排序、更新检查、
         // 逐页核对都用同一套逻辑，不再区分「主动缓存」和「浏览留存」两条路径
+        // 楼层总数只在拿到精确值时才写库：网页通道有 replies 时是精确的，只有按页数估算时不是
+        // （估算值写进去会把「服务端现在有多少楼」带偏，见 ThreadInfo.rowsExact）
+        val remoteRows = if (data.rowsExact) totalRows else 0
         val inserted = CacheDatabase.getInstance().cacheDao().savePage(
             CacheEntityMapper.toTopicEntity(
                 pageInfo,
                 pageCount,
                 isCached = true,
                 uid = uid,
-                remoteRows = if (data.rowsTrusted) totalRows else 0,
+                remoteRows = remoteRows,
                 pageCapacity = capacity
             ),
             CacheEntityMapper.toPageEntity(tid, page, data, uid),

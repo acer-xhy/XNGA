@@ -261,7 +261,10 @@ public class CacheSyncTask {
 
         ThreadInfo info = fetched.info;
         ThreadPageInfo pageInfo = info.pageInfo;
-        int remoteRows = info.totalRows;
+        // 楼层总数只有精确值才能当基线：网页通道 replies 缺失时是按总页数估的，
+        // 这种值写进 cache_topic 会让 expectedPages / 「有新楼层」的判定整条跑偏，
+        // 所以按 rowsExact 取（与浏览留存那条路的口径一致，见 ArticleBrowseStore.remoteRows）。
+        int remoteRows = info.rowsExact ? info.totalRows : 0;
         int remoteLastModify = pageInfo == null ? 0 : pageInfo.getLastModify();
         int remoteLastPost = pageInfo == null ? 0 : pageInfo.getLastPost();
         int capacity = info.pageCapacity > 0 ? info.pageCapacity : DEFAULT_PAGE_SIZE;
@@ -345,6 +348,14 @@ public class CacheSyncTask {
         // 只记帖子级信号，当作下次比对的基线；不动楼层正文
         dao.updateRemoteHeader(mUid, mTid, remoteRows, remoteLastModify, remoteLastPost,
                 capacity, System.currentTimeMillis());
+        if (remoteRows <= 0) {
+            // 这次没拿到精确楼层总数：DAO 里 0 表示「未知」，库里沿用旧值，
+            // 报告里也回读旧值，免得「检查结果写 0、库里却是 108」两个数打架。
+            CacheTopicEntity latest = dao.loadTopic(mUid, mTid);
+            if (latest != null) {
+                remoteRows = latest.getRemoteRows();
+            }
+        }
         // 响应里带着发帖人/最后回复人，顺手把库里空着的补上，我的缓存列表才有这两栏
         ThreadPageInfo headerInfo = info.pageInfo;
         dao.fillTopicHeaderMeta(mUid, mTid,
@@ -391,7 +402,9 @@ public class CacheSyncTask {
 
         ThreadInfo firstInfo = first.info;
         ThreadPageInfo pageInfo = firstInfo.pageInfo;
-        int remoteRows = firstInfo.totalRows;
+        // 同上：只有精确行数才写库；0 表示「本次没拿到」，DAO 会保留旧值，
+        // 逐页核对的页数上限则退回「已缓存的页数」（下一行已按 0 兜住）
+        int remoteRows = firstInfo.rowsExact ? firstInfo.totalRows : 0;
         int capacity = firstInfo.pageCapacity > 0 ? firstInfo.pageCapacity : DEFAULT_PAGE_SIZE;
         int remoteLastModify = pageInfo == null ? 0 : pageInfo.getLastModify();
         int remoteLastPost = pageInfo == null ? 0 : pageInfo.getLastPost();

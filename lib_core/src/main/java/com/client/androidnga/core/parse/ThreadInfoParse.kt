@@ -120,6 +120,8 @@ class ThreadInfoParse() {
             returnedRows = threadBean?.__R__ROWS ?: 0
             pageCapacity = threadBean?.__R__ROWS_PAGE ?: 0
             rowsTrusted = true
+            // __ROWS 是服务端给的楼层位置总数，精确值，可以当缓存基线
+            rowsExact = true
             // 这一页补不出来的引用目标（pid → 页码），解析完交给上层去反查（缓存 → 按页请求）
             val unresolved = mutableMapOf<Int, Int>()
             postInfoList =

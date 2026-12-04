@@ -52,6 +52,20 @@ class ThreadInfo : JavaBean {
     var rowsTrusted: Boolean = false
 
     /**
+     * [totalRows] 是不是服务端给出的精确值，而不是按总页数估出来的。
+     *
+     * 和 [rowsTrusted] 分开是因为一件事有两种问法：
+     * - [rowsTrusted] 回答「能不能拿它判断哪些楼被删了」——网页通道答不了（删楼不补位，`__ROWS` 与现存楼数不同源）；
+     * - 这里回答「能不能把它写进缓存当楼层总数基线」——网页拿到 `postArg.setDefault` 的 `replies` 时是可以的，
+     *   该值与 JSON 的 `__ROWS` 逐值一致（夹具已钉住），`replies` 为 0 也是精确值（只有 1 楼）。
+     *
+     * 只有在 `replies` 缺失、退化成按总页数估算时才是 false：那种估算值不能覆盖缓存里已有的楼层总数，
+     * 否则后续 `expectedPages` / 「有新楼层」的判定都跟着跑偏。
+     */
+    @JvmField
+    var rowsExact: Boolean = false
+
+    /**
      * 从服务端获取的原始数据
      */
     var rawData: String? = null
