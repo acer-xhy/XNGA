@@ -187,8 +187,10 @@ class ThreadInfoHtmlParse {
         val posts = LinkedHashMap<String, ThreadPostBean>()
         segments.forEachIndexed { index, segment ->
             val rowPart = segment.substringBefore("</tr>")
-            // 即使取不到作者（楼层被屏蔽 / 结构异常）也要保留这一楼，不能丢数据
-            val authorId = firstGroup(rowPart, "uid=(\\d+)' id='postauthor")?.toIntOrNull() ?: 0
+            // 即使取不到作者（楼层被屏蔽 / 结构异常）也要保留这一楼，不能丢数据。
+            // uid 必须允许负号：匿名楼的锚点是 `uid=-1`（部分场景 `-2`），只写 \d+ 会把它读成 0，
+            // 随后被 ensureUser 补成「UID:0」，界面上就没有匿名名了 —— 数据其实在 commonui.userInfo.setAll 的 "-1" 条目里。
+            val authorId = firstGroup(rowPart, "uid=(-?\\d+)' id='postauthor")?.toIntOrNull() ?: 0
             val pid = firstGroup(rowPart, "id='pid(\\d+)Anchor'")?.toIntOrNull() ?: 0
             val anchorLou = firstGroup(rowPart, "name='l(\\d+)'")?.toIntOrNull()
             val postDate = firstGroup(rowPart, "id='postdate\\d+'[^>]*>([^<]*)<")?.let { unescape(it).trim() }

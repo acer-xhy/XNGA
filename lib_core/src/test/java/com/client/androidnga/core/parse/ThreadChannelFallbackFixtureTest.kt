@@ -164,6 +164,35 @@ class ThreadChannelFallbackFixtureTest {
     }
 
     /**
+     * 逐楼逐字段对账：网页通道与 app_api 通道解析出来的同一批楼层，**每个要显示的字段都必须一样**。
+     *
+     * 这条用例是给「解析器漏读」兜底的：赞数（0.1.2 之前恒 0）、`lastpost`（0.1.2）、匿名作者名
+     * （`uid=-1` 被正则读成 0，显示成「UID:0」）三次都是同一类错误——数据一直在报文里，只是解析器没读。
+     * 只比条数、或只比挑出来的几个字段，就会一直漏；这里把界面会用到的字段一次性全比一遍，
+     * 以后任何一条通道少读一个字段，这条直接红，不用等到装机看见。
+     */
+    @Test
+    fun htmlMatchesAppApiPerFloorOnEveryDisplayedField() {
+        for (case in cases()) {
+            val tid = case.getIntValue("tid")
+            val htmlInfo = ThreadInfoHtmlParse.parse(fixture(case, "html"), null, 1, tid)!!
+            val appInfo = ThreadInfoAppParse.parse(fixture(case, "app_api"), null)!!
+
+            val htmlByFloor = htmlInfo.postInfoList.associateBy { it.lou }
+            val appByFloor = appInfo.postInfoList.associateBy { it.lou }
+            assertEquals("tid=$tid 两档的楼层集合应一致", appByFloor.keys, htmlByFloor.keys)
+
+            for ((lou, app) in appByFloor) {
+                val html = htmlByFloor.getValue(lou)
+                assertEquals("tid=$tid lou=$lou pid", app.pid, html.pid)
+                assertEquals("tid=$tid lou=$lou 赞数", app.score, html.score)
+                assertEquals("tid=$tid lou=$lou 作者名", app.author, html.author)
+                assertEquals("tid=$tid lou=$lou 匿名标记", app.isAnonymous, html.isAnonymous)
+            }
+        }
+    }
+
+    /**
      * 楼层总数的「精确 / 估算」跟着通道走，且和 `rowsTrusted`（能不能判删楼）是两件事：
      *
      * - 网页有 `replies` 时 `totalRows = replies + 1`，与 JSON `__ROWS` 逐值一致 → `rowsExact = true`，
