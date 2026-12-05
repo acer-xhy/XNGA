@@ -72,11 +72,10 @@ class SearchModel {
         if (!keyList.contains(key)) {
             keyList.add(0, key)
             if (keyList.size > SEARCH_KEY_MAX_COUNT) {
-                try {
-                    keyList.removeLast()
-                } catch (e: Throwable) {
-                    keyList.removeAt(keyList.size - 1)
-                }
+                // 不用 removeLast()：compileSdk 35+ 下 MutableList 的调用会绑到 Java 21
+                // 的 List.removeLast()，该成员 API 35 才有，低版本会抛 NoSuchMethodError。
+                // removeAt(size - 1) 编译成 List.remove(int)，API 1 起就有。
+                keyList.removeAt(keyList.size - 1)
             }
             if (saveHistory(searchMode, keyList)) {
                 return keyList.toList()
