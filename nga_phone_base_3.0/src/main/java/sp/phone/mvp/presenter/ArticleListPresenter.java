@@ -6,6 +6,7 @@ import android.util.ArrayMap;
 
 import com.client.androidnga.core.data.model.ThreadInfo;
 import com.client.androidnga.core.data.model.ThreadPostInfo;
+import com.client.androidnga.core.parse.ErrorKind;
 import com.client.androidnga.core.parse.ThreadInfoParse;
 import com.justwen.androidnga.base.activity.ARouterConstants;
 
@@ -136,7 +137,10 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
                 }
                 return;
             }
-            if (mBaseView != null && t instanceof ArticleListModel.ServerException) {
+            if (t instanceof ArticleListModel.ServerRejectedException) {
+                // 服务端明确拒绝：换通道也拿不到内容，只提示，不跳内置浏览器
+                onError(msg);
+            } else if (mBaseView != null && t instanceof ArticleListModel.ServerException) {
                 // 数据通道已经全部试过（JSON → 网页 → app_api），这是最后一层：
                 // 用内置浏览器打开同一个地址，让网页自己渲染
                 if (PreferenceUtils.getData(ContextUtils.getString(gov.anzong.androidnga.common.R.string.pref_show_with_webview), true)) {
@@ -181,6 +185,15 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
         @Override
         public void onError(String msg, Throwable t) {
+            if (t instanceof ArticleListModel.ServerRejectedException) {
+                // 登录失效 / 无权限：有备用账号就换一个再试，其余情况直接提示
+                ErrorKind kind = ((ArticleListModel.ServerRejectedException) t).kind;
+                if ((kind == ErrorKind.NEED_LOGIN || kind == ErrorKind.NO_PERMISSION) && retryWithNewAccount()) {
+                    return;
+                }
+                super.onError(msg, t);
+                return;
+            }
             if (!(t instanceof ArticleListModel.ServerException) || !retryWithNewAccount()) {
                 super.onError(msg, t);
             }

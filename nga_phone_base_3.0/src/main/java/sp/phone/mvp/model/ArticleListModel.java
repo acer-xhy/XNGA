@@ -1,6 +1,8 @@
 package sp.phone.mvp.model;
 
-import com.client.androidnga.core.parse.ForumParsekUtils;
+import com.client.androidnga.core.parse.ErrorClassifier;
+import com.client.androidnga.core.parse.ErrorKind;
+import com.client.androidnga.core.parse.Rejection;
 import com.client.androidnga.core.parse.ThreadInfoAppParse;
 import com.client.androidnga.core.parse.ThreadInfoHtmlParse;
 import com.client.androidnga.core.parse.ThreadInfoParse;
@@ -13,7 +15,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.alibaba.fastjson2.JSON;
 import gov.anzong.androidnga.base.util.ContextUtils;
 import gov.anzong.androidnga.db.cache.ArticleBrowseStore;
 import gov.anzong.androidnga.db.cache.PerfTrace;
@@ -229,13 +230,16 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                         NLog.e(TAG, mode + " time = " + (System.currentTimeMillis() - time));
                         if (data == null) {
                             writeDiag(diagName(mode + "_empty", param.tid, attempt), url, s, null);
-                            // 服务端给的明确提示（帖子被删、无权限、未登录、无此页）不是截断，
-                            // 换通道也一样拿不到内容，直接报错，不再降级
-                            String errorMsg = s == null || s.isEmpty() ? null : ForumParsekUtils.parseErrorMsg(s);
-                            if (errorMsg != null) {
-                                throw new Exception(errorMsg);
-                            }
+                            // 只有能拿出结构证据的「明确拒绝」（登录失效、无权限、帖子不在、翻过头）才终止；
+                            // 空响应、截断、模板变化都算说不清，按 S-05 继续换通道取数
+                            throwIfRejected(s, attempt, mode, url, param);
                             throw new ServerException("NGA后台抽风了，请尝试右上角菜单中的使用内置浏览器打开");
+                        }
+                        // 服务端的错误包（如 {"error":...,"data":{"__MESSAGE":{"1":"找不到主题"}}}）
+                        // 解析器会给出一个没有楼层的空壳，不能当成功数据渲染
+                        if (isEmptyShell(data)) {
+                            writeDiag(diagName(mode + "_shell", param.tid, attempt), url, s, null);
+                            throwIfRejected(s, attempt, mode, url, param);
                         }
                         writeDiag(diagName(mode + "_ok", param.tid, attempt), url, s, null);
                         if (PerfTrace.INSTANCE.enabled()) {
@@ -417,10 +421,11 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
                             // 这里必须转成 ServerException，否则下面的降级兜底会被整个跳过。
                             writeDiag(diagName(mode + "_fail", param.tid, attempt), url, s, t);
                         }
-                        if (data == null) {
-                            writeDiag(diagName(mode + "_empty", param.tid, attempt), url, s, null);
-                            String errorMsg = s == null || s.isEmpty() ? null : ForumParsekUtils.parseErrorMsg(s);
-                            throw new ServerException(errorMsg != null ? errorMsg : "数据解析失败，请稍后重试");
+                        if (data == null || isEmptyShell(data)) {
+                            writeDiag(diagName(mode + (data == null ? "_empty" : "_shell"), param.tid, attempt), url, s, null);
+                            // 明确拒绝不再继续试下一档：删帖 / 无权限 / 登录失效换通道也一样拿不到
+                            throwIfRejected(s, attempt, mode, url, param);
+                            throw new ServerException("数据解析失败，请稍后重试");
                         }
                         writeDiag(diagName(mode + "_ok", param.tid, attempt), url, s, null);
                         return data;
@@ -497,6 +502,31 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
     }
 
     /**
+     * 解析器对服务端的错误包也会返回对象，只是没有任何楼层。
+     * 空壳不能当数据：写进缓存会变成一张空帖，前台会渲染成空白页。
+     */
+    private boolean isEmptyShell(ThreadInfo data) {
+        return data.postInfoList == null || data.postInfoList.isEmpty();
+    }
+
+    /**
+     * 「服务端明确拒绝」才终止取数链路，其余一律交给调用方按截断继续降级。
+     *
+     * 判定逻辑在 [ErrorClassifier]：只认结构证据（`__MESSAGE`、无楼层标记的短提示页），
+     * 数据页里写什么词都不影响判定。
+     */
+    private void throwIfRejected(String body, int attempt, String mode, String url,
+                                 ArticleListParam param) throws ServerRejectedException {
+        Rejection rejection = ErrorClassifier.classify(body, attempt == ATTEMPT_HTML);
+        if (rejection == null) {
+            return;
+        }
+        // 文件名里带上分类，诊断目录一眼能看出这次是"终止"还是"截断"
+        writeDiag(diagName(mode + "_reject_" + rejection.getKind().name(), param.tid, attempt), url, body, null);
+        throw new ServerRejectedException(rejection.getKind(), ErrorConvertFactory.textOf(rejection));
+    }
+
+    /**
      * 诊断：把服务端返回原文与解析异常落盘，便于分析"为什么走 WebView 兜底"。
      * 数据写在应用外部目录 diag/ 下，可直接用 adb 读取；只保留最近 50 个 dump 文件。
      * 只在可调试构建启用，release 包不写这类文件。
@@ -546,6 +576,22 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
 
         public ServerException(String message) {
             super(message);
+        }
+    }
+
+    /**
+     * 服务端明确拒绝（登录失效 / 无权限 / 帖子不存在 / 超出末页 / 限流 / 服务器繁忙）。
+     *
+     * 与 [ServerException] 的区别：这个终止取数链路，不再换通道；[ServerException] 表示
+     * 「说不清」，前台还要继续试下一档，三档都失败才交给内置浏览器兜底。
+     */
+    public static class ServerRejectedException extends Exception {
+
+        public final ErrorKind kind;
+
+        public ServerRejectedException(ErrorKind kind, String message) {
+            super(message);
+            this.kind = kind;
         }
     }
 

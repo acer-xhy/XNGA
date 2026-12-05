@@ -2,6 +2,9 @@ package sp.phone.mvp.model.convert;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.client.androidnga.core.parse.ErrorClassifier;
+import com.client.androidnga.core.parse.ErrorKind;
+import com.client.androidnga.core.parse.Rejection;
 
 import java.io.IOException;
 import java.net.ConnectException;
@@ -77,6 +80,32 @@ public class ErrorConvertFactory {
             return MESSAGE_GENERIC_FAIL;
         }
         return message;
+    }
+
+    /**
+     * 「明确拒绝」的提示文案：服务端给了原文就用原文，没给就按分类取默认说法。
+     */
+    public static String textOf(Rejection rejection) {
+        String serverText = rejection.getServerText();
+        if (serverText != null && !serverText.isEmpty()) {
+            return serverText;
+        }
+        switch (rejection.getKind()) {
+            case NEED_LOGIN:
+                return MESSAGE_NEED_LOGIN;
+            case NO_PERMISSION:
+                return MESSAGE_NO_PERMISSION;
+            case NOT_FOUND:
+                return MESSAGE_NOT_FOUND;
+            case LAST_PAGE:
+                return MESSAGE_LAST_PAGE;
+            case RATE_LIMITED:
+                return "请求过于频繁，请稍后再试";
+            case SERVER_BUSY:
+                return MESSAGE_SERVER_BUSY;
+            default:
+                return MESSAGE_GENERIC_FAIL;
+        }
     }
 
     /**
