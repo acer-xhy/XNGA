@@ -2,6 +2,8 @@ package gov.anzong.androidnga.base.widget;
 
 import android.content.Context;
 import android.util.AttributeSet;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
 
 import androidx.annotation.Nullable;
 import androidx.viewpager.widget.ViewPager;
@@ -25,6 +27,10 @@ public class TabLayoutEx extends TabLayout {
     private int mTabOnScreenLimit;
 
     private ViewPager mViewPager;
+
+    private GestureDetector mDoubleTapDetector;
+
+    private Runnable mOnDoubleTapListener;
 
     public TabLayoutEx(Context context) {
         this(context, null);
@@ -72,6 +78,46 @@ public class TabLayoutEx extends TabLayout {
     public void setTabOnScreenLimit(int tabLimit) {
         mTabOnScreenLimit = tabLimit;
         applyTabMode();
+    }
+
+    /**
+     * 双击整条 tab 栏的回调（帖子页用来「回到顶端」）。
+     *
+     * <p>只在 {@link #dispatchTouchEvent} 里旁听，不拦截、不消费事件：
+     * 单击切换页码、tab 栏自身的横向滚动都保持原样。
+     *
+     * <p>不能放在 onInterceptTouchEvent：TabView 按下时会禁止父级拦截，
+     * 之后父级的 onInterceptTouchEvent 就不再被调用，双击永远收不齐。
+     */
+    public void setOnTabDoubleTapListener(@Nullable Runnable listener) {
+        mOnDoubleTapListener = listener;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (mOnDoubleTapListener != null) {
+            if (mDoubleTapDetector == null) {
+                mDoubleTapDetector = new GestureDetector(getContext(),
+                        new GestureDetector.SimpleOnGestureListener() {
+                            @Override
+                            public boolean onDown(MotionEvent e) {
+                                // 返回 true 才会继续收到后续事件，用于判定双击
+                                return true;
+                            }
+
+                            @Override
+                            public boolean onDoubleTap(MotionEvent e) {
+                                if (mOnDoubleTapListener != null) {
+                                    mOnDoubleTapListener.run();
+                                    return true;
+                                }
+                                return false;
+                            }
+                        });
+            }
+            mDoubleTapDetector.onTouchEvent(ev);
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     private void applyTabMode() {

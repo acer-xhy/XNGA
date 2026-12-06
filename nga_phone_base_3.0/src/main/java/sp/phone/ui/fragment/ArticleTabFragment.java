@@ -142,6 +142,8 @@ public class ArticleTabFragment extends BaseRxFragment {
     public void onViewCreated(View view, @Nullable Bundle savedInstanceState) {
         mViewPager = view.findViewById(R.id.pager);
         mTabLayout = view.findViewById(R.id.tabs);
+        // 双击页码栏：把当前页拉回本页顶端（长帖翻到半截时不用再一路往上划）
+        mTabLayout.setOnTabDoubleTapListener(this::scrollCurrentPageToTop);
         mFam = view.findViewById(R.id.fab_menu);
         view.findViewById(R.id.fab_post).setOnClickListener(v -> reply());
         if (isAuthorOnlyPage()) {
@@ -231,6 +233,22 @@ public class ArticleTabFragment extends BaseRxFragment {
             }
         }
         return null;
+    }
+
+    /**
+     * 双击顶部页码栏：当前页回到本页第一条楼层。
+     *
+     * <p>只动当前页的列表，不切页；切页仍然靠单击 tab。
+     * 当前页 fragment 还没建出来（比如刚切页）时什么都不做，下一次双击再试。
+     */
+    private void scrollCurrentPageToTop() {
+        if (mViewPager == null) {
+            return;
+        }
+        ArticleListFragment page = findPageFragment(mViewPager.getCurrentItem() + 1);
+        if (page != null) {
+            page.scrollToTop();
+        }
     }
 
     private boolean isAuthorMode() {

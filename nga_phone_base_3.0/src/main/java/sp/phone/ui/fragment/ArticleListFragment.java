@@ -7,14 +7,18 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.recyclerview.widget.DividerItemDecoration;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import com.google.android.material.appbar.AppBarLayout;
 
 import java.util.List;
 
@@ -486,6 +490,46 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
     /** 这一页对应的页码，给 ViewPager 预热时按页号找人用 */
     public int getPage() {
         return mRequestParam == null ? 0 : mRequestParam.page;
+    }
+
+    /**
+     * 双击顶部页码栏时调用：回到本页第一条楼层。
+     *
+     * <p>直接跳位置而不是 smoothScroll：一页最多 20 楼，长楼层拉开后逐条滚过去要好几秒，
+     * 「回顶」这种操作要的是立刻到位。跳转不走嵌套滚动，标题栏不会自己展开，
+     * 所以等这一帧的布局落定后手动展开，手感和右侧滑杆拖回顶部一致。
+     */
+    public void scrollToTop() {
+        if (mListView == null) {
+            return;
+        }
+        RecyclerView.LayoutManager layoutManager = mListView.getLayoutManager();
+        if (layoutManager instanceof LinearLayoutManager) {
+            ((LinearLayoutManager) layoutManager).scrollToPositionWithOffset(0, 0);
+        }
+        // 目标是固定第 0 条，不需要再判断「滚没滚到顶」：直接展开，避开 post 早于布局生效的时序问题
+        mListView.post(this::expandAppBar);
+    }
+
+    /** 展开帖子页顶部的标题栏；只在程序化跳回顶部后调用 */
+    private void expandAppBar() {
+        if (mListView == null) {
+            return;
+        }
+        ViewParent parent = mListView.getParent();
+        while (parent instanceof View) {
+            if (parent instanceof CoordinatorLayout) {
+                CoordinatorLayout coordinator = (CoordinatorLayout) parent;
+                for (int i = 0; i < coordinator.getChildCount(); i++) {
+                    View child = coordinator.getChildAt(i);
+                    if (child instanceof AppBarLayout) {
+                        ((AppBarLayout) child).setExpanded(true, true);
+                        return;
+                    }
+                }
+            }
+            parent = parent.getParent();
+        }
     }
 
     /**
