@@ -38,7 +38,7 @@ public class MainActivity extends BaseActivity {
         ThemeUtils.init(this);
         checkPermission();
         checkNewVersion();
-        // 延迟检查更新：24 小时内只查一次，避开首屏
+        // 延迟检查更新：每天首次打开查一次，避开首屏
         new Handler(Looper.getMainLooper()).postDelayed(() -> UpdateChecker.checkIfDue(this), 8000);
         initView();
         mIsNightMode = ThemeManager.getInstance().isNightMode();

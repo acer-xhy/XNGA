@@ -28,6 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import gov.anzong.androidnga.BuildConfig;
+import gov.anzong.androidnga.base.util.LocalDay;
 import gov.anzong.androidnga.base.util.PreferenceUtils;
 import gov.anzong.androidnga.common.PreferenceKey;
 import gov.anzong.androidnga.util.ToastUtils;
@@ -47,8 +48,6 @@ public final class UpdateChecker {
      */
     public static final List<String> DEFAULT_MIRRORS = Arrays.asList(
             "https://gh-proxy.com/", "https://ghfast.top/", "https://gh-proxy.org/");
-
-    private static final long CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000;
 
     private static final int MANIFEST_TIMEOUT_MS = 6000;
 
@@ -83,14 +82,17 @@ public final class UpdateChecker {
     }
 
     /**
-     * 启动后调用：24 小时内只自动检查一次，不打扰用户。
+     * 启动后调用：每天第一次打开应用时自动检查一次，不打扰用户。
+     *
+     * <p>口径是「自然日」而不是「距上次满 24 小时」：同一天内反复冷启动不再重复请求，
+     * 过了零点后的第一次打开就会查一次；跨天只取决于本地时区，不依赖进程是否还活着。
      */
     public static void checkIfDue(Activity activity) {
         if (activity == null || !BuildConfig.UPDATE_ENABLED) {
             return;
         }
         long last = PreferenceUtils.getData(PreferenceKey.KEY_UPDATE_LAST_CHECK, 0L);
-        if (System.currentTimeMillis() - last < CHECK_INTERVAL_MS) {
+        if (LocalDay.isSameDay(last, System.currentTimeMillis())) {
             return;
         }
         check(activity, false);
