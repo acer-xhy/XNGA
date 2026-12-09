@@ -602,6 +602,16 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         return astPost;
     }
 
+    /**
+     * 这楼是否由原生投票块就地处理（普通单选 / 多选投票）。
+     * <p>
+     * 走 {@link #getAstPost(ThreadPostInfo)} 的解析缓存：楼层菜单打开时不再为判定重新解析整楼，
+     * 绑定过的楼层直接命中结果；没绑定过的（理论上不会出现）才在主线程兜底解析一次。
+     */
+    public boolean isVoteHandledInline(ThreadPostInfo row) {
+        return NgaAstRenderPolicy.INSTANCE.isVoteHandledInline(getAstPost(row));
+    }
+
     /** 记录某一楼的解析结论：astPost 为 null 表示「不支持原生渲染」，同样要记住，避免反复解析 */
     private void rememberAst(int pid, int fingerprint, NgaAstPost astPost) {
         mAstFingerprint.put(pid, fingerprint);
@@ -966,6 +976,7 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
     private void onBindContentView(ArticleViewHolder holder, ThreadPostInfo row, int position) {
         NgaAstPost ast = getAstPost(row);
         if (ast != null && holder.astView != null) {
+            holder.astView.setReadOnly(mReadOnly);
             holder.astView.setPost(ast);
             holder.astView.setVisibility(View.VISIBLE);
             holder.contentTextView.setVisibility(View.GONE);

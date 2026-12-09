@@ -114,4 +114,24 @@ internal object NgaAstStyles {
     fun quoteBackground(dark: Boolean): Color = if (dark) QUOTE_BG_DARK else QUOTE_BG_LIGHT
 
     fun buttonBackground(dark: Boolean): Color = if (dark) BUTTON_BG_DARK else BUTTON_BG_LIGHT
+
+    /**
+     * 投票结果条的配色，按 NGA 网页版投票区的实际渲染取值：
+     * 浅色档是深红棕填充（#591804）+ 米色轨道（#E1C8A7），
+     * 夜间给同明度关系的浅暖色填充与深色轨道，避免在深底上糊成一块。
+     */
+    val VOTE_BAR_LIGHT = Color(0xFF591804)
+    val VOTE_BAR_DARK = Color(0xFFC4694A)
+    val VOTE_TRACK_LIGHT = Color(0xFFE1C8A7)
+    val VOTE_TRACK_DARK = Color(0xFF453A32)
+
+    fun voteBar(dark: Boolean): Color = if (dark) VOTE_BAR_DARK else VOTE_BAR_LIGHT
+
+    fun voteTrack(dark: Boolean): Color = if (dark) VOTE_TRACK_DARK else VOTE_TRACK_LIGHT
+
+    /** 投票按钮底色：网页版是 #EACFBB 的米色块，不是浏览器默认的灰按钮 */
+    val VOTE_BUTTON_LIGHT = Color(0xFFEACFBB)
+    val VOTE_BUTTON_DARK = Color(0xFF443830)
+
+    fun voteButton(dark: Boolean): Color = if (dark) VOTE_BUTTON_DARK else VOTE_BUTTON_LIGHT
 }

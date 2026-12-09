@@ -143,14 +143,97 @@ class NgaAstRenderPolicyTest {
     }
 
     @Test
-    fun voteIsParsedIntoLines() {
-        val row = post("[b]x[/b]").apply { vote = "type~1~1~选项甲~_1~10,5~2~选项乙~_2~7,3" }
+    fun voteIsParsedIntoSelectableOptions() {
+        // 与帖子 48064186 的真实串同形：没有 type，选项号顺序就是网页版顺序
+        val row = post("[b]x[/b]").apply {
+            vote = "215176~买米家智能锁改防盗门~215177~直接用防盗门原装智能锁~" +
+                "max_select~1~_215176~11,0,18~_215177~7,0,0"
+        }
         val astPost = NgaAstRenderPolicy.parsePostIfSupported(row)
         assertNotNull(astPost)
-        val lines = astPost!!.vote?.lines.orEmpty()
-        assertTrue(lines.isNotEmpty())
-        assertTrue(lines.any { it.contains("选项甲") && it.contains("10人") })
-        assertTrue(lines.any { it.contains("选项乙") && it.contains("7人") })
+        val vote = astPost!!.vote!!
+        assertTrue(vote.isPoll)
+        assertEquals(listOf("215176", "215177"), vote.options.map { it.id })
+        assertEquals(listOf("买米家智能锁改防盗门", "直接用防盗门原装智能锁"), vote.options.map { it.label })
+        assertEquals(listOf(11, 7), vote.options.map { it.count })
+        assertEquals(18, vote.totalVotes)
+        // 第三列只有第一项给真值，另一项是 0，取最大值
+        assertEquals(18, vote.totalUsers)
+        assertEquals(1, vote.maxSelect)
+        assertEquals(11f * 100f / 18f, vote.percentOf(vote.options[0]), 0.001f)
+    }
+
+    @Test
+    fun betSettlementDoneAndEndAreKept() {
+        // done 是投注结算的胜出项（网页版 vote.js 拿它画「胜出」），不是「我投过」；
+        // 这里只验证串里的 done / end 原样保留
+        val row = post("[b]x[/b]").apply {
+            vote = "1~甲~2~乙~max_select~2~end~1700000000~done~1~_1~3,0,4~_2~1,0,0"
+        }
+        val vote = NgaAstRenderPolicy.parsePostIfSupported(row)!!.vote!!
+        assertEquals(2, vote.maxSelect)
+        assertEquals(1700000000L, vote.endTime)
+        assertEquals(setOf("1"), vote.doneIds)
+        // 复用同一个状态位当「已投」，只影响按钮文案，刷新后不保留（服务端不下发该状态）
+        assertTrue(vote.voted)
+    }
+
+    @Test
+    fun betVoteKeepsTextLines() {
+        // 带投注上下限时不改成单选，仍提示去菜单里的弹窗
+        val row = post("[b]x[/b]").apply {
+            vote = "1~甲~2~乙~max_select~2~min~10~max~100~_1~3,50~_2~1,20"
+        }
+        val vote = NgaAstRenderPolicy.parsePostIfSupported(row)!!.vote!!
+        assertFalse(vote.isPoll)
+        assertTrue(vote.lines.any { it.contains("甲") && it.contains("3人") })
+        assertTrue(vote.lines.any { it.contains("乙") && it.contains("1人") })
+    }
+
+    @Test
+    fun scoreVoteStillUsesTextLines() {
+        val row = post("[b]x[/b]").apply {
+            vote = "type~2~1~8.5~max~10~_1~12,102,0"
+        }
+        val vote = NgaAstRenderPolicy.parsePostIfSupported(row)!!.vote!!
+        assertFalse(vote.isPoll)
+        assertTrue(vote.lines.any { it.startsWith("总分") })
+        assertTrue(vote.lines.any { it.contains("人评分") })
+    }
+
+    @Test
+    fun nativePollIsHandledInline() {
+        val row = post("[b]x[/b]").apply {
+            vote = "215176~甲~215177~乙~max_select~1~_215176~11,0,18~_215177~7,0,0"
+        }
+        assertTrue(NgaAstRenderPolicy.isVoteHandledInline(row))
+    }
+
+    @Test
+    fun betVoteStillNeedsMenuDialog() {
+        val row = post("[b]x[/b]").apply {
+            vote = "1~甲~2~乙~min~10~max~100~_1~3,50~_2~1,20"
+        }
+        assertFalse(NgaAstRenderPolicy.isVoteHandledInline(row))
+    }
+
+    @Test
+    fun webViewCommentVoteStillNeedsMenuDialog() {
+        // 楼中楼独立楼层走 WebView，没有原生投票块，菜单入口不能藏
+        val row = post("[b]x[/b]").apply {
+            isComment = true
+            vote = "1~甲~2~乙~_1~3,0~_2~1,0"
+        }
+        assertFalse(NgaAstRenderPolicy.isVoteHandledInline(row))
+    }
+
+    @Test
+    fun astOverloadHandlesInlinePoll() {
+        // 列表侧已有 AST 时走这个重载，不再重新解析整楼
+        val row = post("[b]x[/b]").apply { vote = "1~甲~2~乙~_1~3,0~_2~1,0" }
+        val ast = NgaAstRenderPolicy.parsePostIfSupported(row)
+        assertTrue(NgaAstRenderPolicy.isVoteHandledInline(ast))
+        assertFalse(NgaAstRenderPolicy.isVoteHandledInline(null as NgaAstPost?))
     }
 
     @Test

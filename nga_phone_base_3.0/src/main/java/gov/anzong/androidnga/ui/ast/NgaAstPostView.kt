@@ -53,6 +53,13 @@ class NgaAstPostView @JvmOverloads constructor(
 
     private var currentPost by mutableStateOf<NgaAstPost?>(null)
 
+    /** 缓存帖子只读：投票块要禁用提交，和菜单里投票入口被 isWriteAction 拦下保持同一口径 */
+    private val readOnly = mutableStateOf(false)
+
+    fun setReadOnly(value: Boolean) {
+        readOnly.value = value
+    }
+
     @Composable
     override fun Content() {
         val context = LocalContext.current
@@ -153,7 +160,7 @@ class NgaAstPostView @JvmOverloads constructor(
                             }
                         }
 
-                        post.vote?.let { VoteBlock(it, contentStyle) }
+                        post.vote?.let { VoteBlock(it, contentStyle, post.tid, readOnly.value) }
                         Spacer(modifier = Modifier.height(4.dp))
                     }
                 }

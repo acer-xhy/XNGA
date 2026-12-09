@@ -145,7 +145,7 @@ data class NgaAstPost(
     val comments: List<NgaAstComment> = emptyList(),
     /** 附件列表，对应 HtmlAttachmentBuilder 的附件表 */
     val attachments: List<NgaAstAttachment> = emptyList(),
-    /** 投票结果，对应 HtmlVoteBuilder 拼出的那段 */
+    /** 投票块：普通投票为结构化选项，评分 / 总分 / 投注为文字行 */
     val vote: NgaAstVote? = null,
     /** 热点回复，只有 0 楼有；网页版渲染在正文之后，是一组气泡引用 */
     val hotReplies: List<NgaAstHotReply> = emptyList(),
@@ -226,8 +226,89 @@ data class NgaAstAttachment(
     val isImage: Boolean = false,
 )
 
-/** 投票结果，[lines] 已经是最终要显示的文字行 */
-data class NgaAstVote(val lines: List<String>)
+/** 投票里的一个选项。票数是 Compose 状态，投完票原地 +1，列表复用回这一楼时读到的就是新值 */
+class NgaAstVoteOption(
+    /** 服务端选项号，提交时作为 voteid 传给 nuke.php */
+    val id: String,
+    /** 选项标题，发帖人写的，渲染时按纯文本画 */
+    val label: String,
+    count: Int,
+    /** 投注类投票该项的投注额；普通投票恒为 0 */
+    val bet: Int = 0,
+) {
+    var count by mutableIntStateOf(count)
+}
+
+/**
+ * 投票块。
+ *
+ * 网页版首楼里的投票是「标题 + 每项一个单选/复选框 + 票数占比 + 进度条 + 投票按钮」，
+ * 这里按同一套版式渲染；[lines] 只留给评分（type 2）、总分（type 3）和投注，
+ * 这三种仍按 `HtmlVoteBuilder` 的文字口径显示，动作回到菜单里的投票弹窗。
+ */
+class NgaAstVote(
+    val type: Int = 1,
+    val options: List<NgaAstVoteOption> = emptyList(),
+    val maxSelect: Int = 1,
+    totalVotes: Int = 0,
+    totalUsers: Int = 0,
+    /** 结束时间，unix 秒；0 表示不限期 */
+    val endTime: Long = 0L,
+    /** 投注结算的胜出项（服务端 `done`）；普通投票为空，本地投票成功后由 [applyVote] 写本次所选 */
+    done: Set<String> = emptySet(),
+    /** 投注单注下限 / 上限，普通投票都是 0 */
+    val minBet: Int = 0,
+    val maxBet: Int = 0,
+    /** 评分 / 总分 / 投注 / 解析兜底用的文字行 */
+    val lines: List<String> = emptyList(),
+) {
+    var totalVotes by mutableIntStateOf(totalVotes)
+    var totalUsers by mutableIntStateOf(totalUsers)
+
+    /**
+     * 已投 / 已结算的选项号。
+     *
+     * 服务端下发的 `done` 是**投注结算后的胜出项**（网页版 `vote.js` 拿它画「胜出」），
+     * 普通投票从不下发这个键；本地提交成功后才由 [applyVote] 把本次所选写进来，
+     * 复用同一个字段只是为了少一套状态。
+     */
+    var doneIds by mutableStateOf(done)
+
+    /** 投票提交在途标记，挂在模型上避免 RecyclerView 回收重建时重置导致重复提交 */
+    var submitting by mutableStateOf(false)
+
+    /** 普通投票：有选项、不是评分、也不是投注 */
+    val isPoll: Boolean
+        get() = type == 1 && options.isNotEmpty() && minBet <= 0 && maxBet <= 0
+
+    val ended: Boolean
+        get() = endTime > 0 && endTime * 1000L <= System.currentTimeMillis()
+
+    /**
+     * 本机在这次会话里已经投过这一票，只用来把按钮切成「已投票」。
+     * 服务端不会下发「谁投过」（读接口没有这个字段，也没有查询接口），
+     * 所以刷新 / 重新进帖后会回到未投状态，与网页版一致。
+     */
+    val voted: Boolean
+        get() = doneIds.isNotEmpty()
+
+    /** 某一项占全部票数的百分比，网页版按一位小数向下取（7/18 显示 38.8%） */
+    fun percentOf(option: NgaAstVoteOption): Float =
+        if (totalVotes <= 0) 0f else option.count * 100f / totalVotes
+
+    /**
+     * 提交成功后把结果并进本地状态：票数 +1、总票数 +1，并把这次选的记为 done。
+     * 这样不用整页重拉，也不会把「已投票」状态在滚动复用时丢掉。
+     */
+    fun applyVote(ids: Collection<String>) {
+        val picked = ids.toSet()
+        if (picked.isEmpty() || voted) return
+        options.forEach { if (it.id in picked) it.count += 1 }
+        totalVotes += picked.size
+        totalUsers += 1
+        doneIds = picked
+    }
+}
 
 private val BLOCK_TAGS = setOf(
     "quote", "collapse", "table", "list", "code", "align", "img",

@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -21,6 +23,10 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +38,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,7 +48,13 @@ import gov.anzong.androidnga.gallery.ImageZoomActivity
 import gov.anzong.androidnga.ui.ast.NgaAstStyles.TABLE_BORDER
 import sp.phone.rxjava.RxBus
 import sp.phone.rxjava.RxEvent
+import sp.phone.task.VoteTask
+import sp.phone.util.ActivityUtils
 import sp.phone.util.NgaLinkRouter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.floor
 
 /**
  * 表格、楼中楼、附件、投票这四个块的布局都在这里。
@@ -430,19 +443,191 @@ internal fun openInAppGallery(context: Context, urls: Array<String>, currentUrl:
 }
 
 /**
- * 投票结果，对应 `HtmlVoteBuilder`：`<br/><hr/>` + 若干行文字。
- * 投票动作本身仍然要回到菜单里的投票按钮，这里只呈现结果。
+ * 投票块，对应网页版首楼里的投票区。
+ *
+ * 普通投票按网页版的版式画：灰色「投票」小标题、每项一行「选项 + 单选框 + 票数占比 +
+ * 进度条」，下面一行「共计 N 人投票 共计 N 票 最多选择 N 项」，最后是投票按钮。
+ * 评分 / 总分 / 投注没有单选语义，仍按 `HtmlVoteBuilder` 的文字行显示；
+ * 投注的输入动作留在菜单里的投票弹窗。
+ *
+ * 提交走 `VoteTask`，与网页版同一个 `nuke.php?__lib=vote&__act=vote` 入口；
+ * 成功后只把票数、总票数和 done 并进当前模型，不整页重拉。
  */
 @Composable
-internal fun VoteBlock(vote: NgaAstVote, textStyle: TextStyle) {
-    if (vote.lines.isEmpty()) return
+internal fun VoteBlock(vote: NgaAstVote, textStyle: TextStyle, tid: Int, readOnly: Boolean = false) {
+    if (!vote.isPoll) {
+        if (vote.lines.isEmpty()) return
+        Spacer(Modifier.height(4.dp))
+        HorizontalDivider()
+        Column(modifier = Modifier.fillMaxWidth()) {
+            vote.lines.forEach { line ->
+                Text(text = line, style = textStyle)
+            }
+        }
+        return
+    }
+
+    val dark = NgaAstStyles.isDark()
+    val accent = MaterialTheme.colorScheme.primary
+    var selected by remember(vote) { mutableStateOf(vote.doneIds) }
+    val task = remember { VoteTask() }
+    val canInteract = !readOnly && !vote.ended && !vote.voted && !vote.submitting
+
     Spacer(Modifier.height(4.dp))
     HorizontalDivider()
-    Column(modifier = Modifier.fillMaxWidth()) {
-        vote.lines.forEach { line ->
-            Text(text = line, style = textStyle)
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text(
+            text = "投票",
+            style = textStyle.copy(fontWeight = FontWeight.Bold),
+            color = LocalContentColor.current.copy(alpha = 0.55f),
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+        HorizontalDivider(color = LocalContentColor.current.copy(alpha = 0.2f))
+
+        vote.options.forEach { option ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = canInteract) {
+                        selected = toggleVoteSelection(selected, option.id, vote.maxSelect)
+                    }
+                    .padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = option.label,
+                    style = textStyle,
+                    modifier = Modifier.weight(1f),
+                )
+                VoteMark(checked = option.id in selected, multi = vote.maxSelect > 1, accent = accent)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${option.count}票 ${formatVotePercent(vote.percentOf(option))}",
+                    style = textStyle.copy(fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
+                    // 至少保留 96dp 并右对齐，常规票数下各行进度条左缘对齐；
+                    // 极端大数或大字号时向左撑开，不再向右覆盖紧邻的进度条
+                    modifier = Modifier.widthIn(min = 96.dp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Spacer(Modifier.width(8.dp))
+                VoteBar(fraction = if (vote.totalVotes > 0) option.count.toFloat() / vote.totalVotes else 0f)
+            }
+        }
+
+        Spacer(Modifier.height(2.dp))
+        Text(text = voteSummary(vote), style = textStyle)
+        Spacer(Modifier.height(6.dp))
+
+        val buttonText = when {
+            vote.submitting -> "提交中…"
+            vote.voted -> "已投票"
+            vote.ended -> "投票已结束"
+            else -> "投票"
+        }
+        val canSubmit = canInteract && selected.isNotEmpty() && tid > 0
+        val buttonBackground = NgaAstStyles.voteButton(dark)
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (canSubmit) buttonBackground else buttonBackground.copy(alpha = 0.45f))
+                .clickable(enabled = canSubmit) {
+                    vote.submitting = true
+                    val ids = selected.toList()
+                    task.execute(tid, ids) { success, message ->
+                        vote.submitting = false
+                        if (success) {
+                            vote.applyVote(ids)
+                            selected = vote.doneIds
+                            ActivityUtils.showToast(message.ifBlank { "操作成功" })
+                        } else {
+                            ActivityUtils.showToast(message.ifBlank { "投票失败，请重试" })
+                        }
+                    }
+                }
+                .padding(horizontal = 14.dp, vertical = 5.dp),
+        ) {
+            Text(
+                text = buttonText,
+                style = textStyle,
+                color = LocalContentColor.current.copy(alpha = if (canSubmit) 0.9f else 0.45f),
+            )
         }
     }
+}
+
+/**
+ * 点一行切换选中：单选直接替换，多选到上限时提示并不再增加
+ * （网页版提交时才弹「不能投注超过 X 项」，这里点的时候就拦掉，少一次白提交）。
+ */
+private fun toggleVoteSelection(current: Set<String>, id: String, maxSelect: Int): Set<String> {
+    if (maxSelect <= 1) return setOf(id)
+    if (id in current) return current - id
+    if (current.size >= maxSelect) {
+        ActivityUtils.showToast("最多选择${maxSelect}项")
+        return current
+    }
+    return current + id
+}
+
+@Composable
+private fun VoteMark(checked: Boolean, multi: Boolean, accent: Color) {
+    val shape = if (multi) RoundedCornerShape(2.dp) else CircleShape
+    val borderColor = if (checked) accent else LocalContentColor.current.copy(alpha = 0.45f)
+    Box(
+        modifier = Modifier
+            .size(16.dp)
+            .clip(shape)
+            .background(if (checked) accent.copy(alpha = 0.15f) else Color.Transparent)
+            .border(1.2.dp, borderColor, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (checked) {
+            Box(
+                modifier = Modifier
+                    .size(if (multi) 8.dp else 7.dp)
+                    .clip(shape)
+                    .background(accent)
+            )
+        }
+    }
+}
+
+/** 网页版投票结果右侧那条横条：浅色轨道 + 按占比填充的深色条 */
+@Composable
+private fun VoteBar(fraction: Float) {
+    val dark = NgaAstStyles.isDark()
+    Box(
+        modifier = Modifier
+            .width(68.dp)
+            .height(10.dp)
+            .clip(RoundedCornerShape(1.dp))
+            .background(NgaAstStyles.voteTrack(dark)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .fillMaxHeight()
+                .background(NgaAstStyles.voteBar(dark)),
+        )
+    }
+}
+
+private fun voteSummary(vote: NgaAstVote): String {
+    val summary = StringBuilder()
+        .append("共计").append(vote.totalUsers).append("人投票")
+        .append(" 共计").append(vote.totalVotes).append("票")
+        .append(" 最多选择").append(vote.maxSelect).append("项")
+    if (vote.endTime > 0) {
+        val format = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        summary.append(" 结束时间 ").append(format.format(Date(vote.endTime * 1000L)))
+    }
+    return summary.toString()
+}
+
+private fun formatVotePercent(percent: Float): String {
+    val floored = floor(percent * 10f) / 10f
+    return String.format(Locale.US, "%.1f%%", floored)
 }
 
 /** 32px 圆头像，对应模板里的 `img.circle`；热点回复也复用这一套 */

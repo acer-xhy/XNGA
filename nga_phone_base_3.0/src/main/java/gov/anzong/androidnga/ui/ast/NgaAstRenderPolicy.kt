@@ -26,7 +26,7 @@ import kotlin.math.roundToInt
  * - `alterInfo`：NGA 的楼层操作状态码（`[L6 ...]` / `[A0 ...]`），正常楼层不渲染
  * - `comments`：楼中楼，按 `html_comment_template.html` 的版式渲染
  * - `attachInfo`：附件，按 `HtmlAttachmentBuilder` 的版式渲染
- * - `vote`：投票结果，按 `HtmlVoteBuilder` 的文字口径渲染
+ * - `vote`：普通投票就地选择并提交（见 [VoteBlock]）；评分、总分、投注仍按 `HtmlVoteBuilder` 文字口径渲染并保留菜单弹窗
  */
 object NgaAstRenderPolicy {
 
@@ -40,6 +40,19 @@ object NgaAstRenderPolicy {
 
     @JvmStatic
     fun canUseAst(row: ThreadPostInfo): Boolean = parsePostIfSupported(row) != null
+
+    /**
+     * 这楼会走原生渲染，且投票是能内联操作的单选 / 多选投票。
+     * 菜单里的「投票」是 WebView 弹窗，对这种楼已经重复，调用方据此把入口隐藏；
+     * 投注、评分、总分和回退 WebView 的楼仍保留菜单入口。
+     *
+     * 这里会整楼解析一次；手头已经有 AST 的调用方走下面那个重载，别重复解析。
+     */
+    fun isVoteHandledInline(row: ThreadPostInfo): Boolean =
+        isVoteHandledInline(parsePostIfSupported(row))
+
+    /** 已解析楼层版本的判定，给持有 AST 缓存的调用方用（见 `ArticleListAdapter.isVoteHandledInline`） */
+    fun isVoteHandledInline(post: NgaAstPost?): Boolean = post?.vote?.isPoll == true
 
     @JvmStatic
     fun parsePostIfSupported(row: ThreadPostInfo): NgaAstPost? {
@@ -185,33 +198,82 @@ object NgaAstRenderPolicy {
     }
 
     /**
-     * 与 `HtmlVoteBuilder.build` 保持一致：
-     * `vote` 是 `key~value` 交替拼接的串，type 0/1 是选项票数，2 是评分，3 是总分。
-     * 解析失败时给和 WebView 一样的兜底文案。
+     * 与 `HtmlVoteBuilder.build` 同一份数据，但解析成可交互的结构：
+     * `vote` 是 `key~value` 交替拼接的串，选项号是纯数字，
+     * 每个选项的 `_<id>` 是「票数,投注额,投票人数」。
+     *
+     * - type 1 且没有投注上下限：普通投票，交给 [VoteBlock] 画成网页版那套单选 + 进度条；
+     * - type 1 带 min/max：投注，仍走菜单里的 WebView 弹窗，这里只保留文字行；
+     * - type 2 / 3：评分与总分，沿用 `HtmlVoteBuilder` 的文字口径。
+     *
+     * 选项顺序必须按服务端下发的顺序保留（LinkedHashMap），网页版就是按这个顺序排的。
      */
     private fun buildVote(raw: String?): NgaAstVote? {
         if (raw.isNullOrBlank()) return null
         return runCatching {
             val parts = raw.split("~")
-            val map = HashMap<String, String>()
+            val map = LinkedHashMap<String, String>()
             var index = 0
             while (index + 1 < parts.size) {
                 map[parts[index]] = parts[index + 1]
                 index += 2
             }
-            val type = map["type"]
-            val lines = mutableListOf<String>()
+            val type = map["type"]?.trim()?.toIntOrNull() ?: 1
+            val maxSelect = (map["max_select"]?.toIntOrNull() ?: 1).coerceAtLeast(1)
+            val minBet = map["min"]?.toIntOrNull() ?: 0
+            val maxBet = map["max"]?.toIntOrNull() ?: 0
+            val endTime = map["end"]?.toLongOrNull() ?: 0L
+            // done 是投注结算的胜出项，不是「我投过」；普通投票从不下发，原样带给渲染层
+            val done = map["done"]
+                .orEmpty()
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+
             when (type) {
-                null, "1" -> {
-                    lines.add("本楼有投票/投注内容，在菜单中点击投票/投注按钮")
-                    map.entries
+                1 -> {
+                    val userCounts = mutableListOf<Int>()
+                    val options = map.entries
                         .filter { it.key.toIntOrNull() != null }
-                        .forEach { entry ->
-                            val count = map["_${entry.key}"]?.split(",")?.firstOrNull().orEmpty()
-                            lines.add("${entry.value}　${count}人")
+                        .map { entry ->
+                            val values = map["_${entry.key}"]?.split(",")
+                            userCounts.add(values?.getOrNull(2)?.toIntOrNull() ?: 0)
+                            NgaAstVoteOption(
+                                id = entry.key,
+                                label = entry.value,
+                                count = values?.getOrNull(0)?.toIntOrNull() ?: 0,
+                                bet = values?.getOrNull(1)?.toIntOrNull() ?: 0,
+                            )
                         }
+                    if (options.isEmpty()) return@runCatching null
+                    val totalVotes = options.sumOf { it.count }
+                    // 第三列只在其中一项上给真值，取最大值；全为 0 时退回总票数
+                    val totalUsers = userCounts.maxOrNull()?.takeIf { it > 0 } ?: totalVotes
+                    val lines = if (minBet > 0 || maxBet > 0) {
+                        buildList {
+                            add("本楼有投票/投注内容，在菜单中点击投票/投注按钮")
+                            options.forEach { add("${it.label}　${it.count}人") }
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    NgaAstVote(
+                        type = 1,
+                        options = options,
+                        maxSelect = maxSelect,
+                        totalVotes = totalVotes,
+                        totalUsers = totalUsers,
+                        endTime = endTime,
+                        done = done,
+                        minBet = minBet,
+                        maxBet = maxBet,
+                        lines = lines,
+                    )
                 }
-                "2" -> {
+
+                2 -> {
+                    val lines = mutableListOf<String>()
                     map.entries
                         .filter { it.key.toIntOrNull() != null }
                         .forEach { entry ->
@@ -219,17 +281,20 @@ object NgaAstRenderPolicy {
                             lines.add("总分：${score.first}分")
                             lines.add("共计${score.second}人评分")
                         }
+                    if (lines.isEmpty()) null else NgaAstVote(type = 2, lines = lines)
                 }
-                "3" -> {
-                    map.entries
+
+                3 -> {
+                    val lines = map.entries
                         .filter { it.key.toIntOrNull() != null }
-                        .forEach { entry -> lines.add("总分：${entry.value}") }
+                        .map { "总分：${it.value}" }
+                    if (lines.isEmpty()) null else NgaAstVote(type = 3, lines = lines)
                 }
-                else -> Unit
+
+                else -> null
             }
-            if (lines.isEmpty()) null else NgaAstVote(lines)
         }.getOrElse {
-            NgaAstVote(listOf("本楼有投票/投注内容,长按本楼在菜单中点击投票/投注按钮"))
+            NgaAstVote(lines = listOf("本楼有投票/投注内容,长按本楼在菜单中点击投票/投注按钮"))
         }
     }
 

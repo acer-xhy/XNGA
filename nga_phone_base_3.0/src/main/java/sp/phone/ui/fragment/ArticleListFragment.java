@@ -51,6 +51,7 @@ import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.common.util.NLog;
 import gov.anzong.androidnga.db.cache.CacheDatabase;
 import gov.anzong.androidnga.db.cache.PerfTrace;
+import gov.anzong.androidnga.ui.ast.NgaAstRenderPolicy;
 import sp.phone.util.StringUtils;
 import sp.phone.view.FloorScrollBar;
 import sp.phone.view.RecyclerViewEx;
@@ -249,7 +250,9 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
             }
 
             item = menu.findItem(R.id.menu_vote);
-            if (item != null && StringUtils.isEmpty(row.vote)) {
+            if (item != null && (StringUtils.isEmpty(row.vote)
+                    || isVoteHandledInline(row))) {
+                // 普通投票已经在原生投票块里内联操作，菜单里的 WebView 弹窗是重复入口
                 item.setVisible(false);
             }
 
@@ -263,6 +266,17 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         }
 
     };
+
+    /**
+     * 该楼会不会把投票就地画出来（普通单选 / 多选投票）。
+     * 优先用列表的 AST 缓存，菜单打开时不再重复解析整楼；adapter 还没建好时退回策略层自己解析。
+     */
+    private boolean isVoteHandledInline(ThreadPostInfo row) {
+        if (mArticleAdapter != null) {
+            return mArticleAdapter.isVoteHandledInline(row);
+        }
+        return NgaAstRenderPolicy.INSTANCE.isVoteHandledInline(row);
+    }
 
     private View.OnClickListener mSupportListener = new View.OnClickListener() {
         @Override
