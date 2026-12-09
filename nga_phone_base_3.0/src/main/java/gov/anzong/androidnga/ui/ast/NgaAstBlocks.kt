@@ -360,7 +360,7 @@ internal fun HotReplyBlock(
                                     openNgaLink(
                                         context,
                                         "https://bbs.nga.cn/read.php?tid=${reply.tid}" +
-                                            "&page=${reply.lou / 20 + 1}",
+                                            "&page=${maxOf(1, reply.lou / 20 + 1)}",
                                     )
                                 }
                             }
@@ -386,9 +386,10 @@ internal fun HotReplyBlock(
  * 主楼的 pid 恒为 0，所以「lou=0 且 pid=0」是合法的 0 楼，按原路径回首页顶。
  *
  * tid 对不上（理论上不会发生）就返回 false，调用方按 URL 打开帖子，不会点了没反应。
+ * 楼号是负数（服务端标成无效楼）时不猜，同样交给 URL 兜底。
  */
 private fun locateInThread(reply: NgaAstHotReply, currentTid: Int): Boolean {
-    if (currentTid <= 0 || reply.tid != currentTid) {
+    if (currentTid <= 0 || reply.tid != currentTid || reply.lou < 0) {
         return false
     }
     val event = when {

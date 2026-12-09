@@ -691,14 +691,22 @@ public class ArticleTabFragment extends BaseRxFragment {
      * 只知道 pid 的站内跳楼：先按 pid 找到它在第几页，再切页定位。
      *
      * 热评引用的是别的页的楼时，服务端那条 hotreply 的 lou 固定是 0，
-     * 直接按 lou 算页会退回第 1 页顶端。找页在后台线程做（先翻缓存、再按 pid 二分），
+     * 直接按 lou 算页会退回第 1 页顶端。找页在后台线程做（先翻缓存、再走 to=1、最后二分），
      * 回调回来时页面可能已经退出，所以每个字段都要重新判空。
+     *
+     * 结果分三态：找到了才跳；确认没有才提示「楼层不存在」；取不到（网络失败）单独提示，
+     * 不能把断网说成「这楼被删了」。
      */
     private void locateByPid(RxEvent rxEvent) {
         if (mRequestParam == null || mViewPager == null || mPagerAdapter == null) {
             return;
         }
         if (rxEvent.obj instanceof Integer && !rxEvent.obj.equals(mRequestParam.tid)) {
+            return;
+        }
+        // 单楼视图（read.php?pid=… 进来的页）整页只有这一个楼，翻页定位不适用：
+        // 页码取自整帖回复数，探到了也只是切过去看看同一楼，探不到还会误报「楼层已删除」
+        if (mRequestParam.pid != 0) {
             return;
         }
         // 作者页的楼号是按「作者发言顺序」重排的，pid 与普通分页对不上
@@ -710,15 +718,17 @@ public class ArticleTabFragment extends BaseRxFragment {
             return;
         }
         final int count = Math.max(1, mPagerAdapter.getCount());
-        LocatePostTask.INSTANCE.resolve(mRequestParam.tid, pid, count, (page, lou) -> {
+        LocatePostTask.INSTANCE.resolve(mRequestParam.tid, pid, count, result -> {
             if (!isAdded() || mViewPager == null || mPagerAdapter == null) {
                 return;
             }
-            if (page <= 0) {
+            if (result.getStatus() == LocatePostTask.Status.FOUND) {
+                jumpToLocatedFloor(result.getPage(), result.getLou());
+            } else if (result.getStatus() == LocatePostTask.Status.MISSING) {
                 ToastUtils.info(R.string.locate_floor_missing);
-                return;
+            } else {
+                ToastUtils.info(R.string.network_error);
             }
-            jumpToLocatedFloor(page, lou);
         });
     }
 
