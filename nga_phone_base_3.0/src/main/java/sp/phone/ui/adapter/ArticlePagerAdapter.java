@@ -65,9 +65,4 @@ public class ArticlePagerAdapter extends FragmentStatePagerAdapter {
         mPageIndexList = pageIndexList;
         setCount(pageIndexList.size());
     }
-
-    @Override
-    public CharSequence getPageTitle(int position) {
-        return mPageIndexList == null ? String.valueOf(position + 1) : mPageIndexList.get(position);
-    }
 }

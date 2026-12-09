@@ -68,13 +68,11 @@
 
     </androidx.coordinatorlayout.widget.CoordinatorLayout>
 
-    <gov.anzong.androidnga.base.widget.TabLayoutEx
-        android:id="@+id/tabs"
+    <sp.phone.view.PageStripView
+        android:id="@+id/page_strip"
         android:layout_width="match_parent"
         android:layout_height="@dimen/article_list_tab_height"
-        android:layout_gravity="bottom"
-        app:tabTextColor="?android:textColorSecondary"
-        app:tabSelectedTextColor="?android:textColorPrimary" />
+        android:layout_gravity="bottom" />
 
 
 </FrameLayout>

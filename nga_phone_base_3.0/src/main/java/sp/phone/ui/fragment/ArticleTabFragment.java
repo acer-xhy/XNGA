@@ -38,7 +38,6 @@ import gov.anzong.androidnga.account.AccountDataScope;
 import gov.anzong.androidnga.base.util.ShareUtils;
 import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.base.util.ToastUtils;
-import gov.anzong.androidnga.base.widget.TabLayoutEx;
 import gov.anzong.androidnga.db.cache.CacheDatabase;
 import gov.anzong.androidnga.db.cache.CacheTopicEntity;
 import gov.anzong.androidnga.db.cache.PerfTrace;
@@ -58,6 +57,8 @@ import sp.phone.ui.fragment.dialog.GotoDialogFragment;
 import sp.phone.util.ARouterUtils;
 import sp.phone.util.ActivityUtils;
 import sp.phone.util.StringUtils;
+import sp.phone.view.PageStripMetrics;
+import sp.phone.view.PageStripView;
 import sp.phone.view.behavior.ScrollAwareFamBehavior;
 
 /**
@@ -73,7 +74,7 @@ public class ArticleTabFragment extends BaseRxFragment {
 
     private ArticleListParam mRequestParam;
 
-    public TabLayoutEx mTabLayout;
+    public PageStripView mPageStrip;
 
     private static final String GOTO_TAG = "goto";
 
@@ -107,22 +108,23 @@ public class ArticleTabFragment extends BaseRxFragment {
             mReplyCount = replyCount;
             // 作者视图的 totalRows 是该作者的发言数，普通视图是整帖回复数；
             // 两种都按「每页 20 条」算页数，界面不需要区分
-            applyPageCount((int) Math.ceil(mReplyCount / 20.0f));
+            applyPageCount(PageStripMetrics.pageCount(mReplyCount));
         });
     }
 
-    /** ViewPager 页数与 Tab 同步；页数变化（只看楼主逐页增长）时 Tab 也要跟着长 */
+    /** ViewPager 页数与页码条同步；页数变化（只看楼主逐页增长）时页码条也要跟着长 */
     private void applyPageCount(int count) {
         if (count <= 0) {
             return;
         }
         if (mPagerAdapter != null && count != mPagerAdapter.getCount()) {
             mPagerAdapter.setCount(count);
-            if (mTabLayout != null) {
-                mTabLayout.setTabOnScreenLimit(count <= 5 ? count : 0);
-                mTabLayout.notifyDataSetChanged();
-                // 重建 tab 后页码栏会回到最左边，把当前页重新滚回来
-                scrollTabIntoView(mViewPager.getCurrentItem(), 3);
+            if (mPageStrip != null) {
+                // 页码条是惰性列表：这里只改 itemCount，不会按页数建 View
+                mPageStrip.setTabOnScreenLimit(count <= 5 ? count : 0);
+                mPageStrip.setPageCount(count);
+                mPageStrip.setCurrentPage(mViewPager.getCurrentItem());
+                scrollPageIntoView(mViewPager.getCurrentItem());
             }
         }
         applyPendingRestore();
@@ -142,9 +144,11 @@ public class ArticleTabFragment extends BaseRxFragment {
     @Override
     public void onViewCreated(View view, @Nullable Bundle savedInstanceState) {
         mViewPager = view.findViewById(R.id.pager);
-        mTabLayout = view.findViewById(R.id.tabs);
+        mPageStrip = view.findViewById(R.id.page_strip);
+        // 点页码切页：邻页用滑动动画，跨很多页直接跳（平滑滚几千页会让 ViewPager 一页页穿过去）
+        mPageStrip.setOnPageClickListener(this::onPageStripClick);
         // 双击页码栏：把当前页拉回本页顶端（长帖翻到半截时不用再一路往上划）
-        mTabLayout.setOnTabDoubleTapListener(this::scrollCurrentPageToTop);
+        mPageStrip.setOnDoubleTapListener(this::scrollCurrentPageToTop);
         mFam = view.findViewById(R.id.fab_menu);
         view.findViewById(R.id.fab_post).setOnClickListener(v -> reply());
         if (isAuthorOnlyPage()) {
@@ -175,11 +179,13 @@ public class ArticleTabFragment extends BaseRxFragment {
             @Override
             public void onPageSelected(int position) {
                 mBehavior.animateIn(mFam);
+                // 页码条原来靠 TabLayout 自己跟 ViewPager 联动，现在要显式同步
+                mPageStrip.setCurrentPage(position);
                 super.onPageSelected(position);
             }
         });
 
-        mTabLayout.setTabOnScreenLimit(1);
+        mPageStrip.setTabOnScreenLimit(1);
 
         mFam.getAddFloatingActionButton().setOnLongClickListener(v -> {
             mBehavior.animateOut(mFam);
@@ -264,18 +270,18 @@ public class ArticleTabFragment extends BaseRxFragment {
         if (isAuthorMode()) {
             return 1;
         }
-        return mReplyCount > 0 ? (int) Math.ceil(mReplyCount / 20.0f) : 1;
+        return mReplyCount > 0 ? PageStripMetrics.pageCount(mReplyCount) : 1;
     }
 
-    /** 建 Pager 并和 Tab 绑起来；只看某人是等缓存任务结束后才调用 */
+    /** 建 Pager 并和页码条绑起来；只看某人是等缓存任务结束后才调用 */
     private void bindPager(int count) {
         int safe = Math.max(count, 1);
         mPagerAdapter = new ArticlePagerAdapter(getChildFragmentManager(), mRequestParam);
         mPagerAdapter.setCount(safe);
         mViewPager.setAdapter(mPagerAdapter);
-        mTabLayout.setTabOnScreenLimit(safe <= 5 ? safe : 0);
-        mTabLayout.setUpWithViewPager(mViewPager);
-        mTabLayout.notifyDataSetChanged();
+        mPageStrip.setTabOnScreenLimit(safe <= 5 ? safe : 0);
+        mPageStrip.setPageCount(safe);
+        mPageStrip.setCurrentPage(0);
     }
 
     /**
@@ -325,34 +331,33 @@ public class ArticleTabFragment extends BaseRxFragment {
         int target = mPendingRestorePage - 1;
         mPendingRestorePage = 0;
         mViewPager.setCurrentItem(target, false);
-        // 切页时 tab 可能刚重建、还没测量，TabLayout 自己算出的偏移是 0，页码栏会停在最左边；
-        // 等布局出来后再把当前页滚进可见范围
-        scrollTabIntoView(target, 3);
+        // 页码条刚跟着页数改过 itemCount，列表还没摆好位置；这里显式把它滚到当前页
+        scrollPageIntoView(target);
     }
 
     /**
-     * 页码栏滚到指定页。
+     * 页码条滚到指定页（居中）。
      *
-     * <p>TabLayout 的滚动偏移由每个 tab 的 left/width 算出，tab 刚 addView 还没测量时两者都是 0，
-     * 直接依赖它自己在 onPageSelected 里滚动会失效。这里在下一帧再补一次，
-     * 宽度还没出来就隔一帧重试。
+     * <p>页码条自己在容器测量完之后算居中偏移、必要时隔一帧重试，这里不用再关心宽度。
      */
-    private void scrollTabIntoView(int position, int retry) {
-        if (mTabLayout == null) {
+    private void scrollPageIntoView(int position) {
+        if (mPageStrip != null) {
+            mPageStrip.scrollToPage(position, true);
+        }
+    }
+
+    /**
+     * 点页码切页。
+     *
+     * <p>相邻页走滑动动画，跨页直接跳：`setCurrentItem(index, true)` 跨几千页时
+     * ViewPager 会把中间那些页一路穿过去，每页都可能被实例化一次。
+     */
+    private void onPageStripClick(int index) {
+        if (mViewPager == null) {
             return;
         }
-        mTabLayout.post(() -> {
-            if (mTabLayout == null || position < 0 || position >= mTabLayout.getTabCount()) {
-                return;
-            }
-            if (mTabLayout.getWidth() == 0) {
-                if (retry > 1) {
-                    scrollTabIntoView(position, retry - 1);
-                }
-                return;
-            }
-            mTabLayout.setScrollPosition(position, 0f, true);
-        });
+        int distance = Math.abs(index - mViewPager.getCurrentItem());
+        mViewPager.setCurrentItem(index, distance <= 1);
     }
 
     private void updateFloatingMenu() {
@@ -723,7 +728,7 @@ public class ArticleTabFragment extends BaseRxFragment {
         getActivityViewModel().requestLocateFloor(page, lou);
         mViewPager.setCurrentItem(index, false);
         RxBus.getInstance().post(new RxEvent(RxEvent.EVENT_ARTICLE_GO_FLOOR, index, lou));
-        scrollTabIntoView(index, 3);
+        scrollPageIntoView(index);
     }
 
     @Override

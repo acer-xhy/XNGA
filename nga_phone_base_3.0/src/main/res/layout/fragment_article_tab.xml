@@ -19,12 +19,10 @@
             app:layout_scrollFlags="scroll|snap"
             app:popupTheme="@style/AppTheme.PopupOverlay" />
 
-        <gov.anzong.androidnga.base.widget.TabLayoutEx
-            android:id="@+id/tabs"
+        <sp.phone.view.PageStripView
+            android:id="@+id/page_strip"
             android:layout_width="match_parent"
-            android:layout_height="@dimen/article_list_tab_height"
-            app:tabTextColor="?android:textColorSecondary"
-            app:tabSelectedTextColor="?android:textColorPrimary" />
+            android:layout_height="@dimen/article_list_tab_height" />
 
     </com.google.android.material.appbar.AppBarLayout>
 

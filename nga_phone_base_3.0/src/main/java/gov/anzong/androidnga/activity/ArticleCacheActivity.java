@@ -16,7 +16,6 @@ import gov.anzong.androidnga.R;
 import gov.anzong.androidnga.account.AccountDataScope;
 import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.base.util.ToastUtils;
-import gov.anzong.androidnga.base.widget.TabLayoutEx;
 import gov.anzong.androidnga.db.cache.CacheDatabase;
 import gov.anzong.androidnga.db.cache.CachePageEntity;
 import sp.phone.param.ArticleListParam;
@@ -24,6 +23,7 @@ import sp.phone.param.ParamKey;
 import sp.phone.task.CacheSyncTask;
 import sp.phone.task.TopicCacheTask;
 import sp.phone.ui.adapter.ArticlePagerAdapter;
+import sp.phone.view.PageStripView;
 
 /**
  * @author yangyihang
@@ -35,6 +35,10 @@ public class ArticleCacheActivity extends BaseActivity {
     private static final int MENU_REFILL = 2;
 
     private ArticlePagerAdapter mPagerAdapter;
+
+    private PageStripView mPageStrip;
+
+    private ViewPager mViewPager;
 
     private List<String> mCachePageList = new ArrayList<>();
 
@@ -250,11 +254,30 @@ public class ArticleCacheActivity extends BaseActivity {
         mPagerAdapter.setPageIndexList(mCachePageList);
 
         findViewById(R.id.fab_menu).setVisibility(View.GONE);
-        ViewPager viewPager = findViewById(R.id.pager);
-        viewPager.setAdapter(mPagerAdapter);
+        mViewPager = findViewById(R.id.pager);
+        mViewPager.setAdapter(mPagerAdapter);
 
-        TabLayoutEx tabLayout = findViewById(R.id.tabs);
-        tabLayout.setUpWithViewPager(viewPager);
+        mPageStrip = findViewById(R.id.page_strip);
+        mPageStrip.setTabOnScreenLimit(mPagerAdapter.getCount() <= 5 ? mPagerAdapter.getCount() : 0);
+        // 只读页列出来的是「已缓存的页」，页码不连续，文案直接用页码本身
+        mPageStrip.setPageLabels(new ArrayList<>(mCachePageList));
+        mPageStrip.setCurrentPage(mViewPager.getCurrentItem());
+        mPageStrip.setOnPageClickListener(this::onPageStripClick);
+        mViewPager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
+            @Override
+            public void onPageSelected(int position) {
+                mPageStrip.setCurrentPage(position);
+            }
+        });
+    }
+
+    /** 点页码切页：相邻页滑动，跨页直接跳（跨页滑动会把中间那些页一路实例化） */
+    private void onPageStripClick(int index) {
+        if (mViewPager == null) {
+            return;
+        }
+        int distance = Math.abs(index - mViewPager.getCurrentItem());
+        mViewPager.setCurrentItem(index, distance <= 1);
     }
 
     /**
@@ -279,6 +302,12 @@ public class ArticleCacheActivity extends BaseActivity {
                     // 补缓存 / 核对之后只更新页码列表，不重建整页视图，免得丢掉当前翻到的位置
                     mPagerAdapter.setPageIndexList(new ArrayList<>(mCachePageList));
                     mPagerAdapter.notifyDataSetChanged();
+                    if (mPageStrip != null) {
+                        mPageStrip.setTabOnScreenLimit(
+                                mPagerAdapter.getCount() <= 5 ? mPagerAdapter.getCount() : 0);
+                        mPageStrip.setPageLabels(new ArrayList<>(mCachePageList));
+                        mPageStrip.setCurrentPage(mViewPager == null ? 0 : mViewPager.getCurrentItem());
+                    }
                 } else {
                     initViews();
                 }
