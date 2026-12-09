@@ -379,13 +379,24 @@ internal fun HotReplyBlock(
  * 发一个 [RxEvent.EVENT_ARTICLE_LOCATE_POST]，由帖子页按 `lou / 20` 切页，
  * 再把**真实楼层号**交给目标页按 `row.lou` 查下标定位（不用 `lou % 20`：
  * 每页固定 20 格、删楼不补位，缺过楼的页里两者对不上）。
+ *
+ * 但 lou 不一定可信：服务端只给**当前页**的楼填 lou，热评引的是别的页时那条
+ * `hotreply` 固定下发 `lou: 0`（实测第 2 页 22 楼的图片楼也是 0）。这种只能把 pid
+ * 交给帖子页，让它先翻页找到目标楼再切过去（[RxEvent.EVENT_ARTICLE_LOCATE_PID]）。
+ * 主楼的 pid 恒为 0，所以「lou=0 且 pid=0」是合法的 0 楼，按原路径回首页顶。
+ *
  * tid 对不上（理论上不会发生）就返回 false，调用方按 URL 打开帖子，不会点了没反应。
  */
 private fun locateInThread(reply: NgaAstHotReply, currentTid: Int): Boolean {
-    if (currentTid <= 0 || reply.tid != currentTid || reply.lou < 0) {
+    if (currentTid <= 0 || reply.tid != currentTid) {
         return false
     }
-    RxBus.getInstance().post(RxEvent(RxEvent.EVENT_ARTICLE_LOCATE_POST, reply.lou, reply.tid))
+    val event = when {
+        reply.lou > 0 -> RxEvent(RxEvent.EVENT_ARTICLE_LOCATE_POST, reply.lou, reply.tid)
+        reply.pid > 0 -> RxEvent(RxEvent.EVENT_ARTICLE_LOCATE_PID, reply.pid, reply.tid)
+        else -> RxEvent(RxEvent.EVENT_ARTICLE_LOCATE_POST, 0, reply.tid)
+    }
+    RxBus.getInstance().post(event)
     return true
 }
 

@@ -18,6 +18,13 @@ public class RxEvent {
      */
     public static final int EVENT_ARTICLE_LOCATE_POST = 9;
 
+    /**
+     * 站内跳楼（只知道 pid）：arg 是目标楼 pid，obj 是 tid。
+     * 热评引用的是别的页的楼时，服务端那条 hotreply 的 lou 固定为 0，
+     * 帖子页得先按 pid 找到它在第几页（见 [sp.phone.task.LocatePostTask]）再切页定位。
+     */
+    public static final int EVENT_ARTICLE_LOCATE_PID = 10;
+
     public static final int EVENT_ARTICLE_TAB_UPDATE = 1;
 
     public static final int EVENT_INSERT_EMOTICON = 5;

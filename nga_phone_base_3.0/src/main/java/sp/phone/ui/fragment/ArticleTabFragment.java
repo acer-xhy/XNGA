@@ -50,6 +50,7 @@ import sp.phone.param.ParamKey;
 import sp.phone.rxjava.RxBus;
 import sp.phone.rxjava.RxEvent;
 import sp.phone.task.BookmarkTask;
+import sp.phone.task.LocatePostTask;
 import sp.phone.task.TopicCacheTask;
 import sp.phone.theme.ThemeManager;
 import sp.phone.ui.adapter.ArticlePagerAdapter;
@@ -655,9 +656,16 @@ public class ArticleTabFragment extends BaseRxFragment {
      * 目标页在数据真正填完后自己取（[ArticleListFragment#setData] / onResume），
      * 不靠固定延迟去赌它什么时候建好、什么时候注册好 RxBus。
      * 立即补发一次 GO_FLOOR 只是给「目标页已经存在」的情况提速，没人接也无妨。
+     *
+     * 两种事件：带 lou 的直接算页（[RxEvent#EVENT_ARTICLE_LOCATE_POST]），
+     * 只有 pid 的（热评跨页引用时服务端不给楼号）先按 pid 找到页再走同一套。
      */
     @Override
     protected void accept(RxEvent rxEvent) {
+        if (rxEvent.what == RxEvent.EVENT_ARTICLE_LOCATE_PID) {
+            locateByPid(rxEvent);
+            return;
+        }
         if (rxEvent.what != RxEvent.EVENT_ARTICLE_LOCATE_POST) {
             return;
         }
@@ -671,9 +679,51 @@ public class ArticleTabFragment extends BaseRxFragment {
         int count = mPagerAdapter.getCount();
         // 页码按「固定 20 格、删楼不补位」换算，位置一律交给目标页按 lou 现查
         int page = Math.min(lou / 20, Math.max(0, count - 1));
-        getActivityViewModel().requestLocateFloor(page + 1, lou);
-        mViewPager.setCurrentItem(page, false);
-        RxBus.getInstance().post(new RxEvent(RxEvent.EVENT_ARTICLE_GO_FLOOR, page, lou));
+        jumpToLocatedFloor(page + 1, lou);
+    }
+
+    /**
+     * 只知道 pid 的站内跳楼：先按 pid 找到它在第几页，再切页定位。
+     *
+     * 热评引用的是别的页的楼时，服务端那条 hotreply 的 lou 固定是 0，
+     * 直接按 lou 算页会退回第 1 页顶端。找页在后台线程做（先翻缓存、再按 pid 二分），
+     * 回调回来时页面可能已经退出，所以每个字段都要重新判空。
+     */
+    private void locateByPid(RxEvent rxEvent) {
+        if (mRequestParam == null || mViewPager == null || mPagerAdapter == null) {
+            return;
+        }
+        if (rxEvent.obj instanceof Integer && !rxEvent.obj.equals(mRequestParam.tid)) {
+            return;
+        }
+        // 作者页的楼号是按「作者发言顺序」重排的，pid 与普通分页对不上
+        if (isAuthorMode()) {
+            return;
+        }
+        final int pid = rxEvent.arg;
+        if (pid <= 0) {
+            return;
+        }
+        final int count = Math.max(1, mPagerAdapter.getCount());
+        LocatePostTask.INSTANCE.resolve(mRequestParam.tid, pid, count, (page, lou) -> {
+            if (!isAdded() || mViewPager == null || mPagerAdapter == null) {
+                return;
+            }
+            if (page <= 0) {
+                ToastUtils.info(R.string.locate_floor_missing);
+                return;
+            }
+            jumpToLocatedFloor(page, lou);
+        });
+    }
+
+    /** 切到 page（1 起）并让这一页滚到 lou；页码栏跟着滚到当前页 */
+    private void jumpToLocatedFloor(int page, int lou) {
+        int index = Math.max(0, page - 1);
+        getActivityViewModel().requestLocateFloor(page, lou);
+        mViewPager.setCurrentItem(index, false);
+        RxBus.getInstance().post(new RxEvent(RxEvent.EVENT_ARTICLE_GO_FLOOR, index, lou));
+        scrollTabIntoView(index, 3);
     }
 
     @Override
