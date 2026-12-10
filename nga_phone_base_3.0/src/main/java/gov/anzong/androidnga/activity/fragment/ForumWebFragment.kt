@@ -99,8 +99,13 @@ class ForumWebFragment : WebViewFragment() {
      * NGA 网页识别到运行在 App 内置浏览器里时，会给 body 加 notop 类，用固定的负偏移
      * 把网页自己的顶栏（#mainmenu：你好xxx / 登录 / 消息）藏起来。窄视口下这条会换行变高，
      * 固定负偏移遮不干净，页面顶部就露出一截文字残影。
-     * 这里不再补足显示，而是直接把 mainmenu 移除，再按实测的负偏移把内容拉回视口顶部，
+     * 这里不再补足显示，而是直接把 mainmenu 移除，再按实测的负偏移把内容拉回文档顶部，
      * 页面直接从正文开始。偏移量运行时测量，不写死。
+     *
+     * 注意 `getBoundingClientRect().top` 是相对当前视口的坐标：若用户在 `onPageFinished`
+     * 之前已经向下滚动，直接用它取反会把已滚动距离一起写进 `marginTop`，回滑到顶部时
+     * 就会多出一大片空白。必须加回当前滚动量换算成文档坐标，并先清零旧 `marginTop`
+     * 避免 `onPageFinished` 重入时累加。
      */
     private fun fixTopOffset(view: WebView) {
         view.evaluateJavascript(
@@ -108,7 +113,9 @@ class ForumWebFragment : WebViewFragment() {
                 "if(!b||!m||b.className.indexOf('notop')<0){return;}" +
                 "var menu=document.getElementById('mainmenu');" +
                 "if(menu){menu.style.display='none';}" +
-                "var t=m.getBoundingClientRect().top;" +
+                "m.style.marginTop='';" +
+                "var sy=window.pageYOffset||document.documentElement.scrollTop||document.body.scrollTop||0;" +
+                "var t=m.getBoundingClientRect().top+sy;" +
                 "if(t<0){m.style.marginTop=(-t)+'px';}}catch(e){}})();",
             null
         )
