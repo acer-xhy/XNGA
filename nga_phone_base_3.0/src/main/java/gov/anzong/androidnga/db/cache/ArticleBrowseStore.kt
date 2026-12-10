@@ -159,15 +159,6 @@ object ArticleBrowseStore {
         }.getOrNull()
     }
 
-    /** 用户主动缓存某帖时，把浏览留存的行升级成「我的缓存」 */
-    fun markCached(tid: Int) {
-        if (tid == 0) {
-            return
-        }
-        val uid = AccountDataScope.currentUid()
-        runCatching { CacheDatabase.getInstance().cacheDao().markCached(uid, tid) }
-    }
-
     /**
      * 按 pid 反查回来的整页落库。
      *

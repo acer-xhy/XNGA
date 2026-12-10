@@ -301,10 +301,6 @@ interface CacheDao {
     @Query("UPDATE cache_topic SET pageCount = :count WHERE uid = :uid AND tid = :tid")
     fun updatePageCount(uid: String, tid: Int, count: Int)
 
-    /** 兼容旧数据：把历史上按「浏览留存」写入的行标成已缓存（新数据入库时已经是 1） */
-    @Query("UPDATE cache_topic SET isCached = 1 WHERE uid = :uid AND tid = :tid")
-    fun markCached(uid: String, tid: Int)
-
     /**
      * 只覆盖图片尺寸列，不动这一行的其它任何字段。
      *

@@ -187,13 +187,18 @@ public class ArticleCacheActivity extends BaseActivity {
 
             @Override
             public void onNeedConfirm(int totalPages, int totalRows, TopicCacheTask.ConfirmCallback callback) {
-                if (totalRows <= TopicCacheTask.MAX_POSTS_FOR_CACHE) {
+                if (totalRows > 0 && totalRows <= TopicCacheTask.MAX_POSTS_FOR_CACHE) {
                     callback.confirm(true);
                     return;
                 }
+                boolean tooLarge = totalRows > TopicCacheTask.MAX_POSTS_FOR_CACHE;
+                String title = tooLarge ? "帖子过大，不建议缓存" : "本帖页数较多";
+                String message = tooLarge
+                        ? "本帖共 " + totalRows + " 楼（约 " + totalPages + " 页），逐页缓存耗时长、占用空间大。仍要继续吗？"
+                        : "预计 " + totalPages + " 页（总楼数未知），逐页缓存耗时较长。仍要继续吗？";
                 new AlertDialog.Builder(ArticleCacheActivity.this)
-                        .setTitle("帖子过大，不建议缓存")
-                        .setMessage("本帖共 " + totalRows + " 楼（约 " + totalPages + " 页），逐页缓存耗时长、占用空间大。仍要继续吗？")
+                        .setTitle(title)
+                        .setMessage(message)
                         .setPositiveButton("继续", (d, w) -> callback.confirm(true))
                         .setNegativeButton("取消", (d, w) -> callback.confirm(false))
                         .setCancelable(false)
