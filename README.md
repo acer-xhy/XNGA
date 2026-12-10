@@ -39,7 +39,7 @@ NGA 论坛的第三方 Android 客户端，基于 [Justwen/NGA-CLIENT-VER-OPEN-S
 
 ## 应用内更新
 
-客户端启动后检查一次，每 24 小时最多一次；「关于 → 检测更新」可随时手动触发。检查对象只指向本仓库的正式 Release，草稿与 prerelease 一律跳过。
+客户端每个自然日首次打开时自动检查一次更新；「关于 → 检测更新」可随时手动触发。检查对象只指向本仓库的正式 Release，草稿与 prerelease 一律跳过。
 
 - 清单 `update.json` 由发版流水线随 APK 一起上传到 Release，客户端从 `/releases/latest/download/update.json` 读取。走普通下载通道，不调 `api.github.com`（该接口限流 60 次/小时/IP），`/releases/latest` 也天然只指向已发布的正式版。
 - 取清单走并发选线：直链与镜像同时尝试，取最先返回的记为默认线路，后续检查复用；线路失效或清理缓存后重新选线。
@@ -92,7 +92,7 @@ NGA 论坛的第三方 Android 客户端，基于 [Justwen/NGA-CLIENT-VER-OPEN-S
 .\gradlew.bat :nga_phone_base_3.0:assembleDebug
 ```
 
-产物在 `nga_phone_base_3.0/build/outputs/apk/` 下，文件名带版本号与构建时间戳。
+产物在 `nga_phone_base_3.0/build/outputs/apk/` 下，release 产物文件名为 `nga_phone_<版本号>.apk`。
 
 ## 签名
 
@@ -120,8 +120,8 @@ keyPassword=<key 密码>
 
 | 文件 | 触发 | 作用 |
 | --- | --- | --- |
-| `build.yml` | 推送 `master`（仅文档/许可证改动不触发）、手动触发 | `assembleDebug` 冒烟，上传 debug 包 artifact |
-| `release.yml` | 推送版本 tag（数字或 `v` 开头）；手动触发 | 校验 tag 与版本号一致 → 还原 keystore → `assembleRelease` → 验产物版本与签名 → 打包 mapping → 创建**草稿** Release → 生成并上传应用内更新清单 `update.json` → 回写源码 tag 与安装包 SHA-256（手动触发只构建、不建 Release） |
+| `build.yml` | 推送 `master`（仅文档/许可证改动不触发）、手动触发 | 全模块 JVM 单元测试 + `assembleDebug` 冒烟，上传 debug 包 artifact |
+| `release.yml` | 推送版本 tag（`MAJOR.MINOR.PATCH`）；手动触发 | 校验 tag、版本号、版本说明与发布冻结 → 全模块单元测试 → 还原 keystore → `assembleRelease` → 验产物包名/版本/SDK/BuildConfig/ABI 与证书指纹 → 打包 mapping → 创建或更新**草稿** Release → 生成并上传 `update.json` → 回写校验信息 → 同步 `preview` 预览通道（分支手动触发只构建、不建 Release） |
 | `gradle-wrapper-validation.yml` | 推送/PR 且改动 wrapper 相关文件 | 比对 wrapper jar 的 SHA-256 与 Gradle 官方清单，防止供应链替换 |
 
 发版流程：
@@ -129,10 +129,10 @@ keyPassword=<key 密码>
 1. 在 `publish/` 下写 `版本说明_<版本>_<YYYYMMDD>.md`（中文段在前，客户端的「发现新版本」只显示这段），并把根 `build.gradle` 的 `appVersion` 改成同一版本；
 2. 提交并推送 `master`；
 3. 打 annotated tag（必须与 `appVersion` 完全一致）并推送；
-4. 等 `release.yml` 跑完，在 Releases 页面核对草稿的产物、说明与 `update.json`；
+4. 等 `release.yml` 跑完，在 Releases 页面核对草稿的产物、说明与 `update.json`，并通过 `preview` 预览通道完成端到端升级实测；
 5. 确认无误后手动 Publish —— 流水线只出草稿，不会自动对外发布；Publish 之后 `/releases/latest` 才会指向新版本，客户端也才能检查到它。
 
-tag 一旦推送就不要删除、移动或重建。发布失败请修改版本号并发新的 patch tag，避免重复触发 `release.yml` 和产生重复 Release。
+版本号边界以 Publish 为界：草稿阶段发现问题可直接修复并重推同一 tag（流水线会幂等清理旧包并更新草稿）；一旦 Publish 即冻结，严禁删除、移动或覆盖已发布 tag（CI 也会拦截已发布 tag 的重跑），需升 patch 版本重新走流程。
 
 ## 许可证
 
