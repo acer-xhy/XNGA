@@ -56,11 +56,26 @@ public final class UpdateChecker {
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** 懒初始化主线程 Handler，避免纯 JVM 单测加载本类常量/静态工具方法时触发 Looper.getMainLooper() */
+    private static volatile Handler sMain;
 
     private static volatile boolean sChecking;
 
     private UpdateChecker() {
+    }
+
+    private static Handler mainHandler() {
+        Handler h = sMain;
+        if (h == null) {
+            synchronized (UpdateChecker.class) {
+                h = sMain;
+                if (h == null) {
+                    h = new Handler(Looper.getMainLooper());
+                    sMain = h;
+                }
+            }
+        }
+        return h;
     }
 
     /**
@@ -71,10 +86,14 @@ public final class UpdateChecker {
      * 用于正式发布之前验证「检测 → 下载 → 校验 → 安装」整条链路。
      */
     public static String manifestUrl() {
-        if ("preview".equals(BuildConfig.UPDATE_CHANNEL)) {
-            return "https://github.com/" + BuildConfig.UPDATE_REPO + "/releases/download/preview/update.json";
+        return manifestUrl(BuildConfig.UPDATE_REPO, BuildConfig.UPDATE_CHANNEL);
+    }
+
+    static String manifestUrl(String repo, String channel) {
+        if ("preview".equals(channel)) {
+            return "https://github.com/" + repo + "/releases/download/preview/update.json";
         }
-        return "https://github.com/" + BuildConfig.UPDATE_REPO + "/releases/latest/download/update.json";
+        return "https://github.com/" + repo + "/releases/latest/download/update.json";
     }
 
     public static String releasesUrl() {
@@ -130,7 +149,7 @@ public final class UpdateChecker {
                 // 网络问题按“检查失败”处理，不往上层抛
             }
             final UpdateInfo result = info;
-            MAIN.post(() -> {
+            mainHandler().post(() -> {
                 sChecking = false;
                 if (activity.isFinishing() || activity.isDestroyed()) {
                     return;
@@ -144,7 +163,14 @@ public final class UpdateChecker {
                 }
                 // 只有真的拿到了清单才计一次检查，避免断网时反复重试
                 PreferenceUtils.putData(PreferenceKey.KEY_UPDATE_LAST_CHECK, startedAt);
-                if (!result.isUsable() || result.versionCode <= BuildConfig.VERSION_CODE) {
+                if (!result.isUsable()) {
+                    if (manual) {
+                        ToastUtils.showToast("更新清单无效，请到发布页手动下载");
+                        openUrl(activity, releasesUrl());
+                    }
+                    return;
+                }
+                if (result.versionCode <= BuildConfig.VERSION_CODE) {
                     if (manual) {
                         ToastUtils.showToast("已是最新版本 " + BuildConfig.VERSION_NAME);
                     }
@@ -329,6 +355,8 @@ public final class UpdateChecker {
 
     private static void showDialog(final Activity activity, final UpdateInfo info) {
         String notes = info.chineseNotes(1500);
+        // info.htmlUrl 已经过本仓库白名单校验，为空时兜底回官方 Releases 列表页
+        final String releasePageUrl = TextUtils.isEmpty(info.htmlUrl) ? releasesUrl() : info.htmlUrl;
         AlertDialog.Builder builder = new AlertDialog.Builder(activity)
                 .setTitle("发现新版本 " + info.versionName)
                 .setMessage("当前版本 " + BuildConfig.VERSION_NAME + "\n\n" + notes)
@@ -337,10 +365,10 @@ public final class UpdateChecker {
                         UpdateDownloader.start(activity, info);
                     } else {
                         ToastUtils.showToast("该版本未提供校验信息，转到发布页下载");
-                        openUrl(activity, info.htmlUrl);
+                        openUrl(activity, releasePageUrl);
                     }
                 })
-                .setNeutralButton("查看发布页", (dialog, which) -> openUrl(activity, info.htmlUrl))
+                .setNeutralButton("查看发布页", (dialog, which) -> openUrl(activity, releasePageUrl))
                 .setNegativeButton("稍后", (dialog, which) ->
                         PreferenceUtils.putData(PreferenceKey.KEY_UPDATE_SKIP_VERSION, info.versionCode));
         builder.show();
