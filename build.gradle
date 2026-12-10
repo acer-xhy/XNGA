@@ -2,7 +2,7 @@ ext {
     jks_path = '../keystore/nga.jks'
 }
 
-// 版本号规则（本仓库唯一约定，以后发版只改这里的 appVersionName）：
+// 版本号规则（本仓库唯一约定，以后发版只改这里的 appVersion）：
 //   versionName = MAJOR.MINOR.PATCH（语义化版本）
 //   versionCode = MAJOR * 1,000,000 + MINOR * 1,000 + PATCH
 //   例：1.0.0 -> 1000000；1.1.0 -> 1001000；1.1.2 -> 1001002
@@ -108,6 +108,13 @@ subprojects { p ->
 
 tasks.register('clean', Delete) {
     delete rootProject.layout.buildDirectory
+}
+
+// 供 CI / 本地发版脚本读取实际生效的版本号，避免正则解析 Groovy 注释或引号出错
+tasks.register('printAppVersion') {
+    doLast {
+        println project.appVersionName
+    }
 }
 
 project.ext {

@@ -1,17 +1,18 @@
 name: Release APK
 
-# 只在版本 tag 上触发：数字开头（如 1.0.2）或 v 开头（如 v1.0.2）。
-# 普通标签不再启动完整发布；job 第一步仍会严格校验 x.y.z 格式。
+# 只在语义化版本 tag（x.y.z）上触发；普通标签不再启动完整发布。
+# job 第一步仍会严格校验 x.y.z 格式及与 build.gradle 一致性。
 on:
   push:
     tags:
-      - '[0-9]*'
-      - 'v*'
-  # 手动试跑：只构建并上传 artifact 校验签名，不创建 Release（见 job 里的 if 判断）
+      - '[0-9]*.[0-9]*.[0-9]*'
+  # 手动试跑：在分支上只构建并上传 artifact 校验签名，不创建 Release；
+  # 若选 tag（refs/tags/<x.y.z>），仅允许对草稿或尚未创建的 tag 重跑，已 Publish 的 tag 会被阻断。
   workflow_dispatch:
 
+# 最小权限原则：顶层默认只读，只有发布草稿 job 显式申请 contents: write
 permissions:
-  contents: write          # gh release create 需要写权限，缺了会 403
+  contents: read
 
 concurrency:
   group: release-${{ github.ref_name }}
@@ -22,20 +23,31 @@ env:
   # 期望的产物牌面。这里刻意写死而不是从 build.gradle 读取：
   # 门禁要守的就是「配置被悄悄改了」这件事，从配置读出来再和产物比，
   # 只能证明产物符合配置，证明不了配置本身是我们要的。
-  # 确实要改包名 / minSdk / targetSdk 时，同步改这里和根 build.gradle。
+  # 确实要改包名 / minSdk / targetSdk / 签名证书时，同步改这里和根 build.gradle。
   EXPECTED_APPLICATION_ID: com.xhy.ngaclient
   EXPECTED_MIN_SDK: '31'
   EXPECTED_TARGET_SDK: '36'
-  # 默认出草稿：产物先人工装一次再 Publish。确认流程稳定后改成 'false' 即可全自动
+  EXPECTED_CERT_SHA256: f01012ed0cb54688d8e11031a5e96251c4485396f70130271f37382af2eae357
+  # 默认出草稿：产物先走预览通道验证再手动 Publish。
   DRAFT: 'true'
-  # 是否在 tag 上运行：tag 推送，或手动触发时 ref 选了 tag（gh workflow run --ref 1.1.2）。
-  # 只有 tag 运行才创建/更新 Release，分支上的手动触发仍旧只出构建产物。
+  # 是否在 tag 上运行：tag 推送，或手动触发时 ref 选了 tag（gh workflow run --ref 0.1.4）。
+  # 只有 tag 运行才创建/更新草稿 Release，分支上的手动触发仍旧只出构建产物。
   IS_TAG_RUN: ${{ startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  # —— Job 1：构建与全量门禁（只读权限，持有签名凭据，不碰 Release 写操作） ——
   build-release:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      expected_code: ${{ steps.version.outputs.expected_code }}
+      notes_file: ${{ steps.version.outputs.notes_file }}
+      apk_name: ${{ steps.verify.outputs.apk_name }}
+      apk_size: ${{ steps.verify.outputs.apk_size }}
+      apk_sha256: ${{ steps.verify.outputs.apk_sha256 }}
 
     steps:
       - name: 检出代码（含 tag 与完整历史）
@@ -44,39 +56,32 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      # 本工程 AGP 9.5.2 / Gradle 9.9.2，本机已用 JVM 25 验证通过；源码 target 仍是 17，不受影响
-      - name: 安装 JDK 25
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
-
-      - name: 配置 Gradle 缓存
-        uses: gradle/actions/setup-gradle@v4
-
-      # —— 版本门禁：tag、versionName、versionCode 三者必须对齐，否则直接失败 ——
-      - name: 校验 tag 与版本号一致性
+      # —— 版本、冻结与版本说明前置门禁（fail-fast，不浪费构建时间） ——
+      - name: 校验 tag、版本号、发布冻结与版本说明
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
-          # 版本名来源：tag push 取 tag；手动试跑取 build.gradle 声明的版本
-          GRADLE_VERSION=$(grep -oP "appVersion\s*=\s*'\K[^']+" build.gradle | head -1)
-          [ -n "$GRADLE_VERSION" ] || { echo "::error::build.gradle 里找不到 appVersion"; exit 1; }
+          # 只匹配真实 Groovy 声明行，避免注释里顺手写的示例或双引号导致误读
+          GRADLE_VERSION=$(grep -oP "^\s*def\s+appVersion\s*=\s*['\"]\K[^'\"]+" build.gradle | head -1)
+          [ -n "$GRADLE_VERSION" ] || { echo "::error::build.gradle 里找不到 def appVersion 声明"; exit 1; }
 
           if [ "${IS_TAG_RUN}" != "true" ]; then
             VERSION="$GRADLE_VERSION"
             echo "::notice::手动试跑（非 tag），使用 build.gradle 版本 $VERSION，不会创建 Release"
           else
             TAG="${GITHUB_REF_NAME}"
-            VERSION="${TAG#v}"
+            VERSION="$TAG"
             if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "::error::tag '$TAG' 不符合 x.y.z 或 vx.y.z 格式"; exit 1
+              echo "::error::tag '$TAG' 不符合 MAJOR.MINOR.PATCH 格式（不含 v 前缀）"; exit 1
             fi
           fi
 
           IFS=. read -r MA MI PA <<< "$VERSION"
           # 版本号规则（与根 build.gradle 的 versionNameToCode 完全一致）：
-          #   versionCode = MAJOR*1,000,000 + MINOR*1,000 + PATCH，例 1.0.0 -> 1000000
+          #   versionCode = MAJOR*1,000,000 + MINOR*1,000 + PATCH，例 0.1.3 -> 1003
           # 约束：MINOR/PATCH 取 0-999，versionCode 不超过 2,100,000,000
           MI=$((10#$MI))
           PA=$((10#$PA))
@@ -88,36 +93,70 @@ jobs:
             echo "::error::versionCode $EXPECTED_CODE 超出 2,100,000,000"; exit 1
           fi
 
-          # versionCode 由 versionName 自动推导，构建文件里没有字面数字，只能比版本名
           [ "$GRADLE_VERSION" = "$VERSION" ] || {
             echo "::error::build.gradle 的 appVersion=$GRADLE_VERSION 与 tag/目标版本 $VERSION 不一致"; exit 1; }
+
+          NOTES_FILE=""
+          if [ "${IS_TAG_RUN}" = "true" ]; then
+            # 冻结守卫：已正式发布的 Release（isDraft=false）对 contents:read 可见，必须直接阻断
+            if REL_JSON=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft 2>/dev/null); then
+              IS_DRAFT=$(printf '%s' "$REL_JSON" | jq -r '.isDraft')
+              if [ "$IS_DRAFT" != "true" ]; then
+                echo "::error::Release $TAG 已正式发布（isDraft=$IS_DRAFT），禁止重跑覆盖；请升 patch 版本重新发版"
+                exit 1
+              fi
+            fi
+
+            # 版本说明硬门禁：tag 发版必须有且仅有 1 份 publish/版本说明_<版本>_YYYYMMDD.md，禁止静默回退
+            VERSION_RE=${VERSION//./\\.}
+            mapfile -t NOTE_MATCHES < <(
+              find publish -maxdepth 1 -type f -regextype posix-extended \
+                -regex "publish/版本说明_${VERSION_RE}_[0-9]{8}\.md" | sort
+            )
+            if [ "${#NOTE_MATCHES[@]}" -ne 1 ]; then
+              echo "::error::publish/版本说明_${VERSION}_YYYYMMDD.md 必须有且仅有 1 份，实际找到 ${#NOTE_MATCHES[@]} 份：${NOTE_MATCHES[*]:-无}"
+              exit 1
+            fi
+            NOTES_FILE="${NOTE_MATCHES[0]}"
+            echo "版本说明文件：$NOTES_FILE"
+          fi
 
           echo "version=$VERSION expectedCode=$EXPECTED_CODE"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "EXPECTED_CODE=$EXPECTED_CODE" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "expected_code=$EXPECTED_CODE" >> "$GITHUB_OUTPUT"
+          echo "notes_file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
 
-      # 本工程 compileSdk=37、compileSdkMinor=1，runner 预装 SDK 不一定有，需要显式安装；
-      # runner 自带 SDK 但 cmdline-tools 的 bin 不在 PATH，直接用 sdkmanager 会 127
+      # 本工程 AGP 9.5.2 / Gradle 9.9.2，本机已用 JVM 25 验证通过；源码 target 仍是 17，不受影响
+      - name: 安装 JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+
       - name: 准备 Android SDK
+        uses: ./.github/actions/setup-android-sdk
+
+      # 二次校验 Gradle 实际求值结果，确保构建配置与正则解析无漂移
+      - name: 核对 Gradle 实际版本号
         run: |
           set -euo pipefail
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          BIN="$SDK/cmdline-tools/latest/bin"
-          echo "SDK=$SDK"
-          [ -x "$BIN/sdkmanager" ] || { echo "::error::未找到 sdkmanager：$BIN"; ls -R "$SDK/cmdline-tools" 2>/dev/null || true; exit 1; }
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          export PATH="$BIN:$SDK/platform-tools:$PATH"
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platform-tools" > /dev/null
-          # 本工程 compileSdk=37 + compileSdkMinor=1，真正需要的是 platforms;android-37.1
-          # （SDK 里不存在裸的 platforms;android-37，只有 37.0 / 37.1 / 37.2）
-          sdkmanager --install "platforms;android-37.1" "build-tools;37.0.0" > /dev/null 2>&1 \
-            || echo "::warning::android-37.1 安装失败，尝试使用 runner 已有 SDK"
-          sdkmanager --list_installed | grep -E "platforms;android-3[6-9]|build-tools;3[6-9]" || true
+          EVALUATED=$(./gradlew --no-daemon -q printAppVersion | tr -d '\r\n')
+          [ "$EVALUATED" = "$VERSION" ] || {
+            echo "::error::Gradle 求值版本号 '$EVALUATED' 与期望 '$VERSION' 不一致"
+            exit 1
+          }
+          echo "Gradle printAppVersion = $EVALUATED"
 
-      # keystore 不入库（已在 .gitignore），CI 从 secret 还原；密码同样只走 secret，
-      # 仓库里的 build.gradle 已不含任何明文凭据
+      # 全工程 JVM 单元测试门禁（覆盖 :nga_phone_base_3.0 / :lib_core / :lib_base_common 等全部模块）
+      - name: 运行全工程单元测试
+        run: ./gradlew --no-daemon --max-workers=4 testDebugUnitTest --stacktrace
+
+      # keystore 不入库（已在 .gitignore），CI 从 secret 还原；密码同样只走 secret
       - name: 还原签名密钥
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -129,7 +168,6 @@ jobs:
           test -s keystore/nga.jks || { echo "::error::keystore 还原失败"; exit 1; }
           echo "keystore ok: $(stat -c%s keystore/nga.jks) bytes"
 
-      # 签名凭据全部来自 repository secrets，缺失时明确失败，绝不回落到任何写死的值
       - name: 检查签名 secret 是否就绪
         env:
           NGA_STORE_PASSWORD: ${{ secrets.NGA_STORE_PASSWORD }}
@@ -151,23 +189,32 @@ jobs:
           NGA_KEY_PASSWORD: ${{ secrets.NGA_KEY_PASSWORD }}
         run: ./gradlew --no-daemon --max-workers=4 assembleRelease --stacktrace
 
-      # —— 产物门禁：所有断言都从 APK 本体读，不信构建脚本的声明 ——
-      # 守四类发版事故：
+      - name: 清理构建目录中的签名密钥
+        if: always()
+        run: rm -f keystore/nga.jks
+
+      # —— 产物门禁：所有断言都从 APK 本体与构建生成物读，不信构建脚本声明 ——
+      # 守五类发版事故：
       #   1) 打错包：包名不对，装上去是另一个应用；
       #   2) 版本号写错：客户端判不出更新，或覆盖安装失败；
-      #   3) debug 包混进正式版：debuggable=true，体积、性能、可调试性都不是正式形态；
-      #   4) 错签：签名证书不是这把，老用户装不上更新。
-      - name: 校验产物牌面（包名 / 版本 / SDK / debuggable / 签名）
+      #   3) debug 包 / 埋点包 / 预览通道包混进正式版；
+      #   4) 错签：签名证书 SHA-256 不是预期这把，老用户装不上更新；
+      #   5) ABI 漂移：混入非 arm64-v8a 的 native 库导致体积异常。
+      - name: 校验产物牌面（包名 / 版本 / SDK / debuggable / BuildConfig / ABI / 证书指纹）
+        id: verify
         run: |
           set -euo pipefail
-          APK=$(ls "$MODULE"/build/outputs/apk/release/nga_phone_"${VERSION}"_*.apk 2>/dev/null | head -1 || true)
-          if [ -z "$APK" ]; then
-            echo "::warning::未找到重命名后的产物，回退到默认命名"
-            APK=$(ls "$MODULE"/build/outputs/apk/release/*-release.apk 2>/dev/null | head -1 || true)
+          APK="$MODULE/build/outputs/apk/release/nga_phone_${VERSION}.apk"
+          if [ ! -f "$APK" ]; then
+            APK=$(ls "$MODULE"/build/outputs/apk/release/nga_phone_"${VERSION}"*.apk 2>/dev/null | head -1 || true)
           fi
-          [ -n "$APK" ] || { echo "::error::未找到 APK 产物"; ls -R "$MODULE"/build/outputs/apk || true; exit 1; }
+          if [ -z "$APK" ] || [ ! -f "$APK" ]; then
+            echo "::error::未找到 APK 产物"; ls -R "$MODULE"/build/outputs/apk || true; exit 1
+          fi
+          APK_NAME=$(basename "$APK")
+          APK_SIZE=$(stat -c%s "$APK")
           echo "APK=$APK" >> "$GITHUB_ENV"
-          echo "apk=$APK size=$(stat -c%s "$APK") bytes"
+          echo "apk=$APK size=${APK_SIZE} bytes"
 
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT"/aapt2 dump badging "$APK" > badging.txt
@@ -179,9 +226,6 @@ jobs:
             || { echo "::error::产物 versionName 与 tag 不一致（期望 ${VERSION}）"; exit 1; }
           grep -q "versionCode='${EXPECTED_CODE}'" badging.txt \
             || { echo "::error::产物 versionCode 应为 ${EXPECTED_CODE}"; exit 1; }
-          # 行名是 minSdkVersion，不是 sdkVersion（aapt2 dump badging 实测输出）。
-          # 一律锚行首 + 带完整字段名：以后若有人图省事把模式写短成 'sdkVersion:',
-          # 会同时命中 targetSdkVersion 那一行，断言就失效了。
           grep -qE "^minSdkVersion:'${EXPECTED_MIN_SDK}'" badging.txt \
             || { echo "::error::产物 minSdk 应为 ${EXPECTED_MIN_SDK}"; exit 1; }
           grep -qE "^targetSdkVersion:'${EXPECTED_TARGET_SDK}'" badging.txt \
@@ -190,13 +234,53 @@ jobs:
             echo "::error::产物是 debuggable 包，禁止作为正式版发布"; exit 1
           fi
 
-          "$BT"/apksigner verify --print-certs "$APK"
+          # 校验 release BuildConfig 关键发布开关，防止误把 preview 或 perfTrace 包发出去
+          BC="$MODULE/build/generated/source/buildConfig/release/gov/anzong/androidnga/BuildConfig.java"
+          [ -f "$BC" ] || { echo "::error::未找到 release BuildConfig.java：$BC"; exit 1; }
+          grep -qE 'UPDATE_CHANNEL\s*=\s*"stable";' "$BC" \
+            || { echo "::error::release 包 UPDATE_CHANNEL 不是 stable"; cat "$BC"; exit 1; }
+          grep -qE 'UPDATE_ENABLED\s*=\s*true;' "$BC" \
+            || { echo "::error::release 包 UPDATE_ENABLED 不是 true"; cat "$BC"; exit 1; }
+          grep -qE 'PERF_TRACE\s*=\s*false;' "$BC" \
+            || { echo "::error::release 包 PERF_TRACE 未关闭，禁止发布带埋点包"; cat "$BC"; exit 1; }
+
+          # 校验原生 ABI 只含 arm64-v8a
+          BAD_ABIS=$(unzip -Z1 "$APK" | grep -E '^lib/' | awk -F/ '{print $2}' | sort -u | grep -v '^arm64-v8a$' || true)
+          if [ -n "$BAD_ABIS" ]; then
+            echo "::error::APK 包含预期外的 ABI：$BAD_ABIS（仅允许 arm64-v8a）"
+            exit 1
+          fi
+
+          # 校验签名合法性：要求恰好 1 个签名者且证书 SHA-256 指纹与预期一致
+          "$BT"/apksigner verify --print-certs "$APK" | tee certs.txt
+          SIGNER_COUNT=$(grep -ciE "certificate SHA-256 digest:" certs.txt || true)
+          [ "${SIGNER_COUNT:-0}" -eq 1 ] || { echo "::error::APK 含 ${SIGNER_COUNT:-0} 个签名者，期望 1"; exit 1; }
+          grep -qiE "certificate SHA-256 digest:\s*${EXPECTED_CERT_SHA256}" certs.txt \
+            || { echo "::error::APK 签名证书 SHA-256 与预期不符（期望 ${EXPECTED_CERT_SHA256}）"; exit 1; }
 
           # 独立校验文件：不依赖 update.json，用户手动下载也能自己比对
-          SHA_FILE="$(dirname "$APK")/$(basename "$APK").sha256"
-          (cd "$(dirname "$APK")" && sha256sum "$(basename "$APK")" > "$(basename "$SHA_FILE")")
+          SHA_FILE="$(dirname "$APK")/${APK_NAME}.sha256"
+          (cd "$(dirname "$APK")" && sha256sum "$APK_NAME" > "$(basename "$SHA_FILE")")
           cat "$SHA_FILE"
-          echo "SHA_FILE=$SHA_FILE" >> "$GITHUB_ENV"
+          APK_SHA=$(awk '{print $1}' "$SHA_FILE")
+
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Release 构建产物核对"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| 版本 | \`${VERSION}\` (\`versionCode=${EXPECTED_CODE}\`) |"
+            echo "| 包名 | \`${EXPECTED_APPLICATION_ID}\` |"
+            echo "| 文件 | \`${APK_NAME}\` |"
+            echo "| 体积 | ${APK_SIZE} 字节 |"
+            echo "| APK SHA-256 | \`${APK_SHA}\` |"
+            echo "| 签名指纹 | \`${EXPECTED_CERT_SHA256}\`（已核对一致） |"
+            echo "| 模式 | \`IS_TAG_RUN=${IS_TAG_RUN}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 打包 mapping 与 native 符号
         run: |
@@ -204,7 +288,6 @@ jobs:
           MAP="$MODULE/build/outputs/mapping/release/mapping.txt"
           if [ -f "$MAP" ]; then
             (cd "$(dirname "$MAP")" && zip -q "$GITHUB_WORKSPACE/mapping-${VERSION}.zip" mapping.txt)
-            echo "MAPPING_ZIP=mapping-${VERSION}.zip" >> "$GITHUB_ENV"
             echo "mapping 已打包"
           else
             echo "::warning::未找到 mapping.txt（minify 未生效？）"
@@ -212,7 +295,6 @@ jobs:
           NS="$MODULE/build/outputs/native-debug-symbols/release/native-debug-symbols.zip"
           if [ -f "$NS" ]; then
             cp "$NS" "$GITHUB_WORKSPACE/native-debug-symbols-${VERSION}.zip"
-            echo "SYMBOLS_ZIP=native-debug-symbols-${VERSION}.zip" >> "$GITHUB_ENV"
           fi
 
       - name: 备份产物到 Actions
@@ -220,84 +302,126 @@ jobs:
         with:
           name: release-${{ github.ref_name }}
           path: |
-            nga_phone_base_3.0/build/outputs/apk/release/*.apk
-            nga_phone_base_3.0/build/outputs/apk/release/*.apk.sha256
+            nga_phone_base_3.0/build/outputs/apk/release/nga_phone_*.apk
+            nga_phone_base_3.0/build/outputs/apk/release/nga_phone_*.apk.sha256
             mapping-*.zip
             native-debug-symbols-*.zip
           if-no-files-found: error
 
-      # 同一个 tag 可能需要重跑两次以上（草稿阶段发现缺陷、修完重打 tag，或手动重跑），
-      # 所以这里做成幂等：Release 已存在就更新正文和资产，不再因 already exists 失败。
-      - name: 创建或更新 Release
-        if: env.IS_TAG_RUN == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
+  # —— Job 2：创建或更新草稿 Release + 同步预览通道（不接触任何签名 Secret） ——
+  publish-draft:
+    needs: build-release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build-release.outputs.version }}
+      EXPECTED_CODE: ${{ needs.build-release.outputs.expected_code }}
+      NOTES_FILE: ${{ needs.build-release.outputs.notes_file }}
+      APK_NAME: ${{ needs.build-release.outputs.apk_name }}
+      APK_SIZE: ${{ needs.build-release.outputs.apk_size }}
+      APK_SHA: ${{ needs.build-release.outputs.apk_sha256 }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: 检出版本说明文件
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v5
+        with:
+          name: release-${{ github.ref_name }}
+          path: dist
+
+      - name: 定位产物并校验草稿冻结状态
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
-          # 版本说明优先用仓库里手写的文件（中文段会被客户端 update.json 原样展示），
-          # 统一放在 publish/ 下；根目录保留一次兜底查找，兼容早期 tag 和临时放置
-          NOTES=$(ls publish/版本说明_"${VERSION}"_*.md 2>/dev/null | head -1 || true)
-          if [ -z "$NOTES" ]; then
-            NOTES=$(ls 版本说明_"${VERSION}"_*.md 2>/dev/null | head -1 || true)
-            if [ -n "$NOTES" ]; then
-              echo "::notice::版本说明在仓库根目录，建议移到 publish/"
+          [ -f "$NOTES_FILE" ] || { echo "::error::未找到版本说明文件：$NOTES_FILE"; exit 1; }
+
+          APK=$(find dist -type f -name "$APK_NAME" | head -1)
+          SHA_FILE=$(find dist -type f -name "${APK_NAME}.sha256" | head -1)
+          MAPPING_ZIP=$(find dist -type f -name "mapping-${VERSION}.zip" | head -1 || true)
+          SYMBOLS_ZIP=$(find dist -type f -name "native-debug-symbols-${VERSION}.zip" | head -1 || true)
+          [ -f "$APK" ] || { echo "::error::artifact 中缺少 $APK_NAME"; find dist -maxdepth 4; exit 1; }
+          [ -f "$SHA_FILE" ] || { echo "::error::artifact 中缺少 ${APK_NAME}.sha256"; exit 1; }
+
+          # 复算 SHA-256，防止 artifact 传输损坏
+          ACTUAL_SHA=$(sha256sum "$APK" | awk '{print $1}')
+          [ "$ACTUAL_SHA" = "$APK_SHA" ] || {
+            echo "::error::artifact APK SHA-256 校验失败：期望 $APK_SHA，实际 $ACTUAL_SHA"
+            exit 1
+          }
+
+          echo "APK=$APK" >> "$GITHUB_ENV"
+          echo "SHA_FILE=$SHA_FILE" >> "$GITHUB_ENV"
+          echo "MAPPING_ZIP=$MAPPING_ZIP" >> "$GITHUB_ENV"
+          echo "SYMBOLS_ZIP=$SYMBOLS_ZIP" >> "$GITHUB_ENV"
+
+          # 写操作前二次冻结检查（contents:write 可见草稿与正式版）
+          if REL_JSON=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets 2>/dev/null); then
+            IS_DRAFT=$(printf '%s' "$REL_JSON" | jq -r '.isDraft')
+            if [ "$IS_DRAFT" != "true" ]; then
+              echo "::error::Release $TAG 已正式发布（isDraft=$IS_DRAFT），拒绝覆盖！"
+              exit 1
             fi
+            echo "RELEASE_EXISTS=true" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_EXISTS=false" >> "$GITHUB_ENV"
           fi
 
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
-            echo "::notice::Release $TAG 已存在，覆盖标题、正文与资产"
-            EDIT=("$TAG" --repo "$GITHUB_REPOSITORY" --title "NGA ${VERSION}")
-            if [ -n "$NOTES" ]; then
-              echo "使用版本说明文件：$NOTES"
-              EDIT+=(--notes-file "$NOTES")
-            fi
-            gh release edit "${EDIT[@]}"
-            gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
-            if [ -n "${SHA_FILE:-}" ]; then
-              gh release upload "$TAG" "$SHA_FILE" --repo "$GITHUB_REPOSITORY" --clobber
-            fi
+      # 幂等创建或更新草稿 Release：重跑时先清掉旧的 *.apk / *.apk.sha256，防止历史时间戳资产残留
+      - name: 创建或更新草稿 Release
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+
+          if [ "$RELEASE_EXISTS" = "true" ]; then
+            echo "::notice::草稿 Release $TAG 已存在，复核冻结状态后清理旧 APK 资产并覆盖标题、正文与资产"
+            CURRENT_DRAFT=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
+            [ "$CURRENT_DRAFT" = "true" ] || { echo "::error::Release $TAG 已被 Publish，拒绝写入"; exit 1; }
+
+            mapfile -t OLD_ASSETS < <(
+              gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+                --jq '.assets[].name | select(endswith(".apk") or endswith(".apk.sha256"))'
+            )
+            for old in "${OLD_ASSETS[@]}"; do
+              if [ -n "$old" ]; then
+                echo "删除旧资产：$old"
+                gh release delete-asset "$TAG" "$old" --repo "$GITHUB_REPOSITORY" --yes \
+                  || echo "::warning::资产 $old 已不存在，跳过"
+              fi
+            done
+
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "NGA ${VERSION}" --notes-file "$NOTES_FILE"
+            gh release upload "$TAG" "$APK" "$SHA_FILE" --repo "$GITHUB_REPOSITORY" --clobber
             for extra in "${MAPPING_ZIP:-}" "${SYMBOLS_ZIP:-}"; do
               if [ -n "$extra" ]; then
                 gh release upload "$TAG" "$extra" --repo "$GITHUB_REPOSITORY" --clobber
               fi
             done
           else
-            ARGS=("$TAG" "$APK" --verify-tag --title "NGA ${VERSION}")
-            if [ -n "$NOTES" ]; then
-              echo "使用版本说明文件：$NOTES"
-              ARGS+=(--notes-file "$NOTES")
-            else
-              echo "::warning::未找到 publish/版本说明_${VERSION}_*.md，回退 --generate-notes"
-              ARGS+=(--generate-notes)
-            fi
-            # 注意：set -e 下不能用 "[ cond ] && cmd"，条件为假会让整个 step 退出，必须用 if
+            ARGS=("$TAG" "$APK" "$SHA_FILE" --verify-tag --title "NGA ${VERSION}" --notes-file "$NOTES_FILE")
             if [ "$DRAFT" = "true" ]; then ARGS+=(--draft); fi
-            if [ -n "${SHA_FILE:-}" ]; then ARGS+=("$SHA_FILE"); fi
             if [ -n "${MAPPING_ZIP:-}" ]; then ARGS+=("$MAPPING_ZIP"); fi
             if [ -n "${SYMBOLS_ZIP:-}" ]; then ARGS+=("$SYMBOLS_ZIP"); fi
             echo "gh release create ${ARGS[*]}"
-            gh release create "${ARGS[@]}"
+            gh release create "${ARGS[@]}" --repo "$GITHUB_REPOSITORY"
           fi
-          gh release view "$TAG" --json name,isDraft,assets
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,isDraft,assets
 
       # —— 应用内更新清单 ——
-      # 客户端读 /releases/latest/download/update.json，走普通下载通道，
-      # 不调 api.github.com（那里限流 60 次/小时/IP）；latest 天然只指向正式发布版，
-      # 草稿阶段文件已经在资产里，但 Publish 之后客户端才能读到。
-      # sha256/size 用于下载后校验（下载会走第三方镜像，必须防篡改/截断）；
-      # mirrors 由服务端下发，镜像换了不用重新发版。
+      # 直接从 $NOTES_FILE 读正文，避免重跑时混入上一次追加的「安装包校验」表格
       - name: 生成应用内更新清单 update.json
-        if: env.IS_TAG_RUN == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
-          APK_NAME=$(basename "$APK")
-          APK_SIZE=$(stat -c%s "$APK")
-          APK_SHA=$(sha256sum "$APK" | awk '{print $1}')
-          BODY=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+          BODY=$(cat "$NOTES_FILE")
 
           jq -n \
             --arg tag "$TAG" \
@@ -323,21 +447,14 @@ jobs:
           cat update.json
           gh release upload "$TAG" update.json --repo "$GITHUB_REPOSITORY" --clobber
 
-      # —— 合规回写：把源码 tag / 提交、安装包大小与 SHA-256 追加进 Release 正文 ——
-      # 放在 update.json 生成之后：客户端展示的 body 只保留版本说明正文，
-      # 校验表只留在 Release 页面，不占客户端弹窗的篇幅。
+      # —— 合规回写：基于原始 $NOTES_FILE 追加源码 tag / 提交、安装包大小与 SHA-256 ——
+      # 幂等：每次从干净的 $NOTES_FILE 重新生成，重跑不会叠加多份校验表
       - name: 回写安装包校验信息到 Release 正文
-        if: env.IS_TAG_RUN == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
-          NAME=$(jq -r .apk.name update.json)
-          SIZE=$(jq -r .apk.size update.json)
-          SHA=$(jq -r .apk.sha256 update.json)
 
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > release-body.md
+          cp "$NOTES_FILE" release-body.md
           {
             echo ''
             echo '---'
@@ -348,45 +465,43 @@ jobs:
             echo '| --- | --- |'
             echo "| 源码 tag | \`${TAG}\` |"
             echo "| 源码提交 | \`${GITHUB_SHA:0:12}\` |"
-            echo "| 文件 | \`${NAME}\` |"
-            echo "| 大小 | ${SIZE} 字节 |"
-            echo "| SHA-256 | \`${SHA}\` |"
+            echo "| 文件 | \`${APK_NAME}\` |"
+            echo "| 大小 | ${APK_SIZE} 字节 |"
+            echo "| SHA-256 | \`${APK_SHA}\` |"
             echo ''
-            echo "下载后执行 \`sha256sum ${NAME}\` 与上表比对；同一值也写在 \`update.json\` 的 \`apk.sha256\` 字段，客户端下载后据此做完整性校验。"
+            echo "下载后执行 \`sha256sum ${APK_NAME}\` 与上表比对；同一值也写在 \`update.json\` 的 \`apk.sha256\` 字段，客户端下载后据此做完整性校验。"
           } >> release-body.md
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file release-body.md
 
       # —— 预览通道 ——
-      # 草稿阶段客户端读的是 /releases/latest，看不到未发布的版本，也就没法在 Publish 之前
-      # 验证「检测 → 下载 → 校验 → 安装」。这里把本次构建的清单和安装包同步到固定 tag 的
-      # prerelease（prerelease 不进 latest，正式用户读不到），用 -PupdateChannel=preview
-      # 构建的包指向它，就能完整走一遍普通用户的升级过程。
       - name: 同步预览通道（草稿阶段验证更新流程）
-        if: env.IS_TAG_RUN == 'true' && env.DRAFT == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: env.DRAFT == 'true'
         run: |
           set -euo pipefail
           PREVIEW=preview
-          # 资产名固定成 preview.apk，否则每次构建都会往预览 Release 里堆一个新包
           jq --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${PREVIEW}/preview.apk" \
              --arg name "preview.apk" \
              --arg html "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${PREVIEW}" \
              '.apk.url = $url | .apk.name = $name | .html_url = $html' \
              update.json > update-preview.json
 
-          # 每次重建，避免旧资产累积（逐个删资产曾在重跑时报 404）
           gh release delete "$PREVIEW" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag >/dev/null 2>&1 || true
           gh release create "$PREVIEW" --repo "$GITHUB_REPOSITORY" --prerelease \
             --title "预览通道（流水线自动同步，勿手动发布）" \
             --notes "每次草稿构建都会覆盖这里的 update.json 和 preview.apk，只用于 Publish 之前验证应用内更新流程。这是 prerelease，不会出现在 /releases/latest。" \
             --target "$GITHUB_SHA"
 
-          # gh release upload 只认文件路径，没有「上传后改名」的选项，
-          # 所以先把两个文件复制成目标名字再传，资产名才会固定下来。
           rm -rf preview-assets && mkdir -p preview-assets
           cp "$APK" preview-assets/preview.apk
           cp update-preview.json preview-assets/update.json
           gh release upload "$PREVIEW" preview-assets/preview.apk preview-assets/update.json \
             --repo "$GITHUB_REPOSITORY"
-          gh release view "$PREVIEW" --json tagName,isPrerelease,assets
+          gh release view "$PREVIEW" --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,assets
+
+          {
+            echo "## 草稿 Release 与预览通道已就绪"
+            echo ""
+            echo "- 草稿 tag：\`${GITHUB_REF_NAME}\`（\`isDraft=true\`，需预览通道实测通过后再手动 Publish）"
+            echo "- 预览清单：\`https://github.com/${GITHUB_REPOSITORY}/releases/download/preview/update.json\`"
+            echo "- 安装包：\`${APK_NAME}\`（\`${APK_SIZE}\` 字节，SHA-256 \`${APK_SHA}\`）"
+          } >> "$GITHUB_STEP_SUMMARY"

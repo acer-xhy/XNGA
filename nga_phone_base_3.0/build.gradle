@@ -10,12 +10,6 @@ ksp {
 }
 
 
-def static getDate() {
-    def date = new Date()
-    def formattedDate = date.format('yyyyMMddHHmm')
-    return formattedDate
-}
-
 def isJenkins() {
     return project.hasProperty('IS_JENKINS') && IS_JENKINS == 'true'
 }
@@ -186,7 +180,8 @@ gradle.taskGraph.whenReady { graph ->
 }
 
 // AGP 9 已移除 applicationVariants.outputFileName 的改写能力，
-// 改为在 assembleRelease 结束后按原有规则给产物改名
+// 改为在 assembleRelease 结束后按确定性文件名改名（不带构建时间戳，
+// 保证同一草稿 tag 重跑时资产名一致、可直接覆盖不留旧包）
 tasks.matching { it.name == 'assembleRelease' }.configureEach {
     finalizedBy 'renameReleaseApk'
 }
@@ -197,10 +192,10 @@ tasks.register('renameReleaseApk') {
         if (!apkDir.isDirectory()) {
             return
         }
-        def datedName = "nga_phone_${project.appVersionName}_${getDate()}.apk"
+        def targetName = "nga_phone_${project.appVersionName}.apk"
         apkDir.listFiles()?.each { f ->
             if (f.isFile() && f.name.endsWith('-release.apk')) {
-                def target = new File(apkDir, datedName)
+                def target = new File(apkDir, targetName)
                 if (target.exists()) {
                     target.delete()
                 }
