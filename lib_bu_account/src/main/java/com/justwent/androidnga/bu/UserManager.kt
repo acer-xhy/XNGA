@@ -252,7 +252,7 @@ object UserManager : IUserManagerService {
     }
 
     /**
-     * 整表写库。调用方必须已经在 [accountExecutor] 线程上，不能再切线程，
+     * 把传入的这批用户写回库（按主键 UPDATE，不覆盖未传入行）。调用方必须已经在 [accountExecutor] 线程上，不能再切线程，
      * 否则同一轮账号变更的数据库写入顺序就无法保证。
      */
     private fun persistUsers(users: List<User>) {

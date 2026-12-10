@@ -211,7 +211,7 @@ class ThreadInfoParse() {
      *
      * [basicInfo] 必须由调用方传入，不能读 [threadInfo]：这个方法是在
      * `threadInfo = ThreadInfo().apply { ... }` 的 apply 块里被调用的，
-     * 那时字段还没赋值，读到的一直是 null。
+     * 生产每次新建实例读到的一直是 null（若复用实例则会读到上一次解析的旧对象，更危险）。
      */
     private fun parsePostAttachInfo(postBean: ThreadPostBean, basicInfo: ThreadBasicInfo?): List<AttachmentData> {
         if (postBean.attachs != null) {

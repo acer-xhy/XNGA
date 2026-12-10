@@ -297,10 +297,6 @@ internal fun AttachmentBlock(
 }
 
 /**
- * 用 App 内的图片查看页打开，和 WebView 里点图走的是同一个 Activity
- * （`ImageZoomActivity`，PhotoView 支持双指缩放、左右翻页）。
- */
-/**
  * 热点回复，对应网页版 0 楼正文之后那组气泡。
  *
  * 网页版这块先有一行灰色小标题「热点回复」，再是「圆形头像 + 浅色气泡」：

@@ -28,7 +28,8 @@ import sp.phone.param.ArticleListParam;
  * 整帖缓存任务。
  *
  * 产品口径（与讨论结论一致）：
- * 1. 已缓存的非末页永不重取；已缓存的末页只请求一次，新 pid 追加、旧 pid 的正文原样冻结。
+ * 1. 已缓存的非末页默认冻结，但本页实际楼数少于应有楼数、且非云端删楼所致时会重取补齐；
+ *    已缓存的末页只请求一次，新 pid 追加、旧 pid 的正文原样冻结。
  * 2. 没有任何缓存时，第 1 页兼作探测页，用它拿到每页楼层数与全帖总楼层数，再推算总页数。
  * 3. 请求严格串行，页间 400~600ms 随机抖动，避免瞬时并发被服务端拒绝。
  * 4. 单页失败按 5s / 12s / 25s 退避重试；重试耗尽仍失败记一次连续失败，连续 3 页失败即熔断，
@@ -48,8 +49,8 @@ public class TopicCacheTask {
     private static final int CONFIRM_PAGE_THRESHOLD = 40;
 
     /**
-     * 楼层数上限。超过这个数的帖子（典型是几万回复的热帖、广告贴）不主动缓存：
-     * 逐页请求耗时极长，落库体积也大，统计和日常使用都没必要整帖留存。
+     * 整帖缓存的楼层数确认阈值。超过该楼数（典型是几万回复的热帖、广告贴）时先弹确认，
+     * 不建议整帖缓存；用户同意后仍会继续。
      */
     public static final int MAX_POSTS_FOR_CACHE = 500;
 
@@ -71,7 +72,7 @@ public class TopicCacheTask {
         /** 每写完一页回调一次 */
         void onProgress(int page, int cachedPages, int totalPages);
 
-        /** 页数或楼数超过阈值，需要界面确认是否继续；totalRows 小于 0 表示探测不到总楼数 */
+        /** 页数或楼数超过阈值，需要界面确认是否继续；totalRows <= 0（实际为 0）表示探测不到总楼数 */
         void onNeedConfirm(int totalPages, int totalRows, ConfirmCallback callback);
 
         void onFinished(boolean cancelled, int cachedPages, String message);

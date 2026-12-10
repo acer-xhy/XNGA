@@ -499,7 +499,8 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
     }
 
     /**
-     * 一页只加载一次：缓存先上屏，网络按缓存新旧决定要不要发。
+     * 一页只加载一次：缓存先上屏；有缓存就不再发网络（避免快速翻页打爆服务端限流），
+     * 仅无缓存或进帖首次加载才走网络；要获取最新内容走下拉刷新。
      * 不调用 [loadPage] 是因为它会开下拉刷新动画，离屏页转着刷新圈没人看，
      * 等滑过去还挂着，观感不对。
      *

@@ -104,7 +104,7 @@ interface CacheDao {
     @Query("DELETE FROM cache_post WHERE uid = :uid AND tid = :tid")
     fun deletePostsByTopic(uid: String, tid: Int)
 
-    /** 缓存管理里的「清理帖子数据」：楼层正文、页信息、帖子索引（含阅读进度）一起清空 */
+    /** 只清 `cache_post`（全库、不分账号）；整库清理帖子数据请用 [clearAllTopicData] */
     @Query("DELETE FROM cache_post")
     fun clearAllPosts(): Int
 

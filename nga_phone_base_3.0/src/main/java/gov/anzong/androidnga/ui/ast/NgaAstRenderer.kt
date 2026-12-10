@@ -297,7 +297,7 @@ class NgaAstVote(
         if (totalVotes <= 0) 0f else option.count * 100f / totalVotes
 
     /**
-     * 提交成功后把结果并进本地状态：票数 +1、总票数 +1，并把这次选的记为 done。
+     * 提交成功后把结果并进本地状态：所选各项票数 +1、总票数 +所选个数、参与人数 +1，并把这次选的记为 done。
      * 这样不用整页重拉，也不会把「已投票」状态在滚动复用时丢掉。
      */
     fun applyVote(ids: Collection<String>) {

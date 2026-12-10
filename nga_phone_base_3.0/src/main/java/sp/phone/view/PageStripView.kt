@@ -28,8 +28,9 @@ import sp.phone.theme.ThemeManager
  * 页数是 5 还是 7,775 都只有一次的绑定成本。
  *
  * **调用约束**：只在主线程使用（直接改 adapter 状态并刷新）。顺序上先
- * [setTabOnScreenLimit] / [setPageCount]（或 [setPageLabels]），再 [setCurrentPage]；
- * 页数变化后 [setCurrentPage] 不会自己纠正越界的选中项，由 [setPageCount] 内部钳制。
+ * [setTabOnScreenLimit] / [setPageCount]（或 [setPageLabels]），再 [setCurrentPage]
+ * （否则新页数尚未生效，目标页会被按旧 `pageCount` 提前钳制）；
+ * 页数缩小时由 [setPageCount] / [setPageLabels] 内部负责把已选中的旧下标钳回有效范围。
  *
  * **别再退回「按页数建 View」**：一旦有人把 itemCount 换成真实 View 数量（或者套回 TabLayout），
  * 上面那个 ANR 就会原样复现，且只在超长帖触发，日常自测发现不了。

@@ -567,7 +567,7 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         return mRequestParam != null && mRequestParam.authorId != 0;
     }
 
-    /** 会改到原帖数据的操作：缓存模式下统一拦下，只读的菜单项（签名、只看此人）照常可用 */
+    /** 会向服务端写数据或改动账号 / 屏蔽状态的操作：缓存模式下统一拦下，只读的菜单项（签名、只看此人）照常可用 */
     private boolean isWriteAction(int itemId) {
         return itemId == R.id.menu_edit
                 || itemId == R.id.menu_post_comment

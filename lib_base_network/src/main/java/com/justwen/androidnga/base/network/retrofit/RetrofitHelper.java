@@ -251,7 +251,7 @@ public class RetrofitHelper {
      * 这些字段的真实含义，必须拿到原始 JSON 才能逐项核对。
      *
      * 落盘规则：
-     * - 文本类响应（json / text / html / xml，或没有 Content-Type）存全文，单个体上限 8MB
+     * - 文本类响应（json / text / html / xml，或没有 Content-Type）存全文（不截断）
      * - 二进制（图片等）只记长度，不存内容
      * - 文件名带接口类型和 tid / page，方便按帖子找：`net_<时间戳>_read8_t<tid>_p<page>.txt`
      * - 同时追加一行 `index.jsonl`，字段有 url / code / 耗时 / 响应长度 / 文件名，方便批量筛

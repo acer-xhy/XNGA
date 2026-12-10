@@ -35,7 +35,7 @@ import io.reactivex.schedulers.Schedulers
  */
 object QuoteBackfill {
 
-    /** 一轮最多发几个按 pid 的请求 */
+    /** 一轮最多联网补几个被引用楼（每楼先按页请求，失败再按 pid 兜底，单轮最多发 2×N 个请求） */
     private const val MAX_FETCH_PER_ROUND = 3
 
     /** 按 pid 请求的超时秒数：反查是给界面补内容，不能比正常进帖还慢 */

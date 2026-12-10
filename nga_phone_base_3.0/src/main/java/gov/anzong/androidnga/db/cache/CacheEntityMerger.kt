@@ -38,7 +38,9 @@ object CacheEntityMerger {
             readFloor = new.readFloor.ifZero(old.readFloor),
             readRows = maxOf(old.readRows, new.readRows),
             readAt = maxOf(old.readAt, new.readAt),
-            // 浏览写入不带这些对账字段（都是 0），用旧值兜住，别把上次核对的基线冲掉
+            // 浏览写入不带 remoteLastModify / remoteLastPost / lastCheckedAt（都是 0），
+            // remoteRows 在估算态下也为 0，用旧值兜住，别把上次核对的基线冲掉；
+            // rowsExact 为真时浏览会带入精确 remoteRows 与 pageCapacity，非 0 新值优先
             remoteRows = new.remoteRows.ifZero(old.remoteRows),
             remoteLastModify = new.remoteLastModify.ifZero(old.remoteLastModify),
             remoteLastPost = new.remoteLastPost.ifZero(old.remoteLastPost),

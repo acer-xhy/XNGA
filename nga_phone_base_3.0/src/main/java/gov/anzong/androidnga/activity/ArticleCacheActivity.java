@@ -170,7 +170,8 @@ public class ArticleCacheActivity extends BaseActivity {
     }
 
     /**
-     * 补缓存：走已有的整帖缓存任务，只补缺页、末页只追加新楼层，已缓存的非末页不动。
+     * 补缓存：走已有的整帖缓存任务，只补缺页、末页只追加新楼层；
+     * 已缓存的非末页默认冻结，但条数少于应有楼数且非云端删楼所致时会重取补齐。
      */
     private void startTopicCache() {
         TopicCacheTask.start(mRequestParam.tid, new TopicCacheTask.Listener() {

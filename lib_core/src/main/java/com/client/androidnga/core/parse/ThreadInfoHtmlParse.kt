@@ -15,7 +15,8 @@ import gov.anzong.androidnga.core.IHtmlConfigService
  * 服务端 __output=8 的 JSON 直出会间歇性被截断（同一帖、同一身份稳定卡在同一位置），
  * 但同一时刻 read.php 的网页（HTML）是完整的。
  *
- * 这里把网页数据还原成与 JSON 输出完全一致的数据结构（[ThreadBean]），
+ * 这里把网页数据还原成与 JSON 通道相同的 [ThreadBean] 结构
+ * （网页端缺失的 `__T.lastmodify`、楼层 `vote`/`alterinfo`/`level` 等置 0 或 null，由下游按未知处理），
  * 再交给 [ThreadInfoParse.parseThreadInfo] 走原有的原生解析 / 渲染流程，
  * 不截断、不补齐、不丢楼层，用户看到的仍是原生帖子界面。
  */

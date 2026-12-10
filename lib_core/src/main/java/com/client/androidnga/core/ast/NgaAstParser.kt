@@ -3,10 +3,8 @@ package com.client.androidnga.core.ast
 import com.client.androidnga.core.image.NgaImageSize
 
 /**
- * 把 NGA BBCode 解析成 [NgaNode] 树。
- *
- * 这里是阶段 0 的独立解析器：先不接入现有 WebView 管线，
- * 用真实标签形态把边界行为固定下来，再逐步替换渲染层。
+ * 把 NGA BBCode 解析成 [NgaNode] 树，原生楼层渲染的解析入口；
+ * 边界行为由 `NgaAstCorpusTest` 等语料测试固定。
  */
 object NgaAstParser {
 

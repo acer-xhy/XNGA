@@ -118,7 +118,7 @@ object ArticleBrowseStore {
         return if (inserted) PersistOutcome.INSERTED else PersistOutcome.UPDATED
     }
 
-    /** 从库里还原的一页，附带这一页写入本地的时间，用来判断缓存还新不新 */
+    /** 从库里还原的一页，附带这一页写入本地的时间，供性能埋点计算缓存龄期 */
     data class CachedPage(val info: ThreadInfo, val cachedAt: Long)
 
     /** 从库里还原一整页；没有这一页时返回 null。 */
