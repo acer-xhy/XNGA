@@ -103,9 +103,6 @@ android {
                 mainActivityLabel: updateChannel == 'preview' ? 'XNGA(测试)' : '@string/app_name'
         ]
 
-        ndk {
-            abiFilters 'arm64-v8a'
-        }
         vectorDrawables {
             useSupportLibrary true
         }
@@ -125,6 +122,10 @@ android {
             shrinkResources true
             // 只有正式包才检查更新：debug 包与线上包名、签名都不同，装了也不能覆盖
             buildConfigField "boolean", "UPDATE_ENABLED", "true"
+            // 正式发版只保留 arm64-v8a（CI release.yml 也会强校验只含 arm64-v8a）
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard.cfg'
             zipAlignEnabled true
             if (signingReady) {
@@ -136,6 +137,11 @@ android {
             debuggable true
             minifyEnabled false
             buildConfigField "boolean", "UPDATE_ENABLED", "false"
+            // debug 保留 arm64-v8a + x86_64：真机走原生 arm64-v8a，x86_64 模拟器走原生 x86_64，
+            // 避免因包内仅剩 arm64-v8a 的 native 库（如 libandroidx.graphics.path.so）导致整个应用进程走 ARM 转译层
+            ndk {
+                abiFilters 'arm64-v8a', 'x86_64'
+            }
             // 桌面名称必须和正式包区分开：两者 applicationId 不同可以共存，
             // 名字一样的话在桌面上根本分不清点的是哪一个。
             // 桌面图标读的是启动 Activity 的 label，所以 mainActivityLabel 必须一起覆盖；
