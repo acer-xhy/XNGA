@@ -21,39 +21,55 @@ class ForumEmoticonDecoderTest {
 
     @Test
     fun acniangGetsConfiguredWidth() {
-        val out = decode("[s:ac:ac0]", 150)
+        val out = decode("[s:ac:blink]", 150)
 
         assertTrue(out, out.contains("class='emoticon invertFilter'"))
+        assertTrue(out, out.contains("file:///android_asset/ac/ac0.png"))
         assertTrue(out, out.contains("style='width:150px;height:auto'"))
     }
 
     @Test
     fun standardEmoticonKeepsNaturalSize() {
         // dt 的 PNG 是 60×60，写死 150px 会被放大 2.5 倍
-        val out = decode("[s:dt:dt01]", 150)
+        val out = decode("[s:dt:ROLL]", 150)
 
-        assertTrue(out, out.contains("<img src='file:///android_asset/dt/"))
+        assertTrue(out, out.contains("<img src='file:///android_asset/dt/dt01.png'>"))
         assertFalse(out, out.contains("width:"))
         assertFalse(out, out.contains("class='emoticon"))
     }
 
     @Test
     fun ngAndPstAlsoKeepNaturalSize() {
-        listOf("[s:ng:ng_1]", "[s:pst:pt00]", "[s:pg:pg01]").forEach { tag ->
+        listOf(
+            "[s:ng:呲牙笑]" to "ng/ng_1.png",
+            "[s:pst:举手]" to "pst/pt00.png",
+            "[s:pg:战斗力]" to "pg/pg01.png",
+        ).forEach { (tag, expectedAsset) ->
             val out = decode(tag, 150)
+            assertTrue("$tag 应输出真实资产路径：$out", out.contains("file:///android_asset/$expectedAsset"))
             assertFalse("$tag 不应写宽度：$out", out.contains("width:"))
         }
     }
 
     @Test
     fun zeroSizeWritesNoStyle() {
-        val out = decode("[s:ac:ac0]", 0)
+        val out = decode("[s:ac:blink]", 0)
 
+        assertTrue(out, out.contains("file:///android_asset/ac/ac0.png"))
         assertFalse(out, out.contains("width:"))
     }
 
     @Test
     fun plainTextIsUntouched() {
         assertTrue(decoder.decode("没有表情", HtmlData("")) == "没有表情")
+    }
+
+    @Test
+    fun legacyNumericAndUnknownTagsDoNotSwallowFollowingEmoticons() {
+        val out = decode("旧数字表情：[s:1] 对比新表情：[s:ac:哭笑] 未知：[s:ac:不存在]", 120)
+        assertTrue(out, out.contains("旧数字表情：[s:1] 对比新表情："))
+        assertTrue(out, out.contains("file:///android_asset/ac/ac15.png"))
+        assertTrue(out, out.contains("未知：[s:ac:不存在]"))
+        assertFalse(out, out.contains("/null"))
     }
 }

@@ -13,6 +13,8 @@ object NgaAstMockData {
         val title: String,
         val raw: String,
         val signature: String? = null,
+        val vote: String? = null,
+        val showWebView: Boolean = false,
     )
 
     private val transparentPng = "file:///android_asset/ast_mock_image.png"
@@ -124,6 +126,75 @@ object NgaAstMockData {
             "[b]标题[/b]\n[quote]引用 [s:ac:goodjob][/quote]\n" +
                 "[list][*]列表项[/*][/list]\n[table][tr][td]表格[/td][/tr][/table]\n" +
                 "[url=https://example.com]链接[/url] [img]$transparentPng[/img]"
+        ),
+        MockCase(
+            "24 站内相对链接与图片超链接",
+            "[url]/read.php?tid=23437206[/url]\n" +
+                "[url=/read.php?tid=9268613]相对路径带文字[/url]\n" +
+                "[url=https://bbs.nga.cn/read.php?tid=23437206][img]$transparentPng[/img][/url]\n" +
+                "[url=https://bbs.nga.cn]图文混合链接[img]$transparentPng[/img][/url]"
+        ),
+        MockCase(
+            "25 标题与分割线 (=== / [h])",
+            "===2020-12-11 10:11===<br/>上方是等号小标题<br/>======<br/>" +
+                "[h]方括号标题[/h]<br/>[h][/h]<br/>[code]===代码块内的等号不变===[/code]"
+        ),
+        MockCase(
+            "26 骰子加减法与连续多骰 (Mock seed)",
+            "[dice]d3[/dice] [dice]2d6+3[/dice] [dice]d100-20[/dice]\n" +
+                "[dice]6d100+20-10+30[/dice] [dice]D100[/dice] [dice]99d100[/dice]"
+        ),
+        MockCase(
+            "27 站内标签跳转 ([tid]/[pid]/[uid]/[@])",
+            "[tid=23437206]主题链接[/tid] [pid=492817254,23437206,1]楼层跳转[/pid]\n" +
+                "[uid=61925574]用户主页[/uid] [uid=-1]匿名用户[/uid] [@测试用户]"
+        ),
+        MockCase(
+            "28 补齐验屏：[at] / [br] / [item] / [hip]",
+            "第一行[br]第二行：[at]慕之清遇[/at] 与 [at=慕之清遇]点我进主页[/at]<br/>" +
+                "旧标签：[item]雷霆之怒[/item] 与 [hip]历史高亮[/hip]",
+            showWebView = true,
+        ),
+        MockCase(
+            "29 补齐验屏：[lessernuke] 与 [s:数字]",
+            "[lessernuke]扣除 2 威望与 300 声望[/lessernuke]<br/>旧数字表情：[s:1] 对比新表情：[s:ac:哭笑]",
+            showWebView = true,
+        ),
+        MockCase(
+            "30 补齐验屏：[album] 相册（无标题/空行/混排）",
+            "[album=示例相册]<br/>说明文字不套图<br/>[url=https://bbs.nga.cn]相册内链接[/url]<br/><br/>" +
+                "[img]./mon_202004/27/a6Q5-gmoyK1xT1kS7y-8c.jpg[/img]<br/>./mon_202004/27/a6Q5-gmoyK1xT1kS7y-8c.jpg[/album]<br/>" +
+                "[album]<br/>./mon_202004/27/a6Q5-gmoyK1xT1kS7y-8c.jpg<br/>[/album]",
+            showWebView = true,
+        ),
+        MockCase(
+            "31 补齐验屏：[l]/[r] 左右浮动图文绕排",
+            "[l][b]左浮动块[/b]<br/>左侧两行文字[/l][r][b]右浮动块[/b]<br/>右侧两行文字[/r]" +
+                "[align=center]居中标题[/align][h][/h]分隔线下方正常正文",
+            showWebView = true,
+        ),
+        MockCase(
+            "32 补齐验屏：媒体 [flash]/[flash=video/audio]/[video]/[audio]",
+            "[flash]https://www.bilibili.com/video/BV16a4y1j7Hu[/flash]<br/>" +
+                "[flash]https://example.com/demo.swf[/flash]<br/>" +
+                "[flash=video]./mon_202112/18/demo.mp4[/flash]<br/>" +
+                "[flash=audio]./mon_202112/17/demo.mp3[/flash]<br/>" +
+                "[video]https://example.com/v.mp4[/video]<br/>" +
+                "[audio]https://example.com/a.mp3[/audio]",
+            showWebView = true,
+        ),
+        MockCase(
+            "33 补齐验屏：game_ 评分卡组合标签",
+            "[randomblock]<br/>[fixsize height 52 width 50 90][stripbr][symbol link]" +
+                "[comment game_title_cn][style font 3 #444 line-height 1 width 100%]艾尔登法环[/style][/comment game_title_cn]" +
+                "[style float left margin 1 0 1 1 width 9 height 7 background #b22222 align center border-radius 0.3 font 0 #fff]" +
+                "[style font 4 line-height 1.3 innerHTML &#36;votedata_voteavgvalue][/style]" +
+                "[style font 1 line-height 1.2]分[/style]" +
+                "[/style]" +
+                "[style float left margin 1 0 1 1 color #444]参与人数：[style innerHTML &#36;votedata_usernum][/style] 人[/style]" +
+                "[/randomblock]",
+            vote = "type~2~max~10~1~综合评分~_1~100,850",
+            showWebView = true,
         ),
     )
 }

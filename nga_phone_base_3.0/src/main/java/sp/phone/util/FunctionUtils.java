@@ -323,6 +323,7 @@ public class FunctionUtils {
                                              final String bgcolorStr, Context context) {
         initStaticStrings(context);
         HtmlData htmlData = HtmlData.create(row.signature, Utils.getNGAHost());
+        htmlData.setSignatureContent(true);
         // 签名页也关了 JS，表情宽度改由内联样式给出。
         htmlData.setEmotionSize(PhoneConfiguration.getInstance().getEmoticonSize());
         // 服务端对「没有签名」的楼层可能直接不下发 signature 字段，此时 row.signature 为 null；

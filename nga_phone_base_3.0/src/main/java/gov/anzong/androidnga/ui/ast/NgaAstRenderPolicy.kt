@@ -81,6 +81,9 @@ object NgaAstRenderPolicy {
                 avatarUrl = comment.avatarUrl,
                 postTime = comment.postDate,
                 content = body,
+                authorId = comment.authorId.takeIf { it > 0 } ?: row.authorId,
+                tid = comment.tid.takeIf { it > 0 } ?: row.tid,
+                pid = comment.pid.takeIf { it > 0 } ?: row.pid,
             )
         }
 
@@ -94,6 +97,7 @@ object NgaAstRenderPolicy {
             vote = buildVote(row.vote),
             hotReplies = buildHotReplies(row),
             pid = row.pid,
+            authorId = row.authorId,
             // 直接传引用，不是拷贝：图片加载完成后渲染层往这张表里写，
             // 等于同时写回了内存楼层对象，下次落库 / 再进帖子都能直接用上。
             imageSizes = row.imageSizes,
@@ -122,6 +126,7 @@ object NgaAstRenderPolicy {
                 avatarUrl = reply.avatarUrl,
                 postTime = reply.postDate,
                 content = body,
+                authorId = reply.authorId,
             )
         }
     }

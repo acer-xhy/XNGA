@@ -6,6 +6,12 @@ div.quote {
     background-color: #1F2021;
 }
 
+div.dice {
+    background-color: #332B24;
+    color: #E0C4A8;
+    border-color: #6B5846;
+}
+
 img.invertFilter {
     filter: invert(100%);
 }

@@ -58,7 +58,7 @@ class NgaAstRenderPolicyTest {
             "[color=red]x[/color]", "[size=6]x[/size]", "[align=center]x[/align]",
             "[quote]x[/quote]", "[collapse=标题]x[/collapse]",
             "[url]https://example.com[/url]", "[link=https://example.com]x[/link]",
-            "[uid=1]x[/uid]", "[tid=2]x[/tid]", "[pid=3,2,1]x[/pid]", "[@name]",
+            "[uid=1]x[/uid]", "[tid=2]x[/tid]", "[pid=3,2,1]x[/pid]", "[@name]", "[at]name[/at]",
             "[dice]1d100[/dice]",
             "[table][tr][td]x[/td][th]y[/th][/tr][/table]",
             "[list][*]x[/*][/list]", "[code]x[/code]",
@@ -66,7 +66,7 @@ class NgaAstRenderPolicyTest {
             "[flash=video]https://example.com/a.mp4[/flash]",
             "[video]https://example.com/b.mp4[/video]",
             "[audio]https://example.com/c.mp3[/audio]",
-            "[hr]",
+            "[hr]", "a[br]b",
             // [h] / [item] 在 WebView 里都转成 <b>，[comment] 只展示内部内容
             "[h]x[/h]", "[item]x[/item]", "[comment]x[/comment]", "[hip]x[/hip]",
         )
@@ -81,7 +81,7 @@ class NgaAstRenderPolicyTest {
             // CSS 引擎 / 字体族 / 浮动绕排 / 未实现的容器
             "style", "font", "l", "r", "fixsize", "randomblock", "album",
             "bili", "bilibili", "crypt", "customachieve", "_mnga", "_divider",
-            "vote", "attach", "cnarmory"
+            "vote", "attach", "cnarmory", "lessernuke"
         )
         tags.forEach { tag ->
             val raw = "[$tag]x[/$tag]"
@@ -297,6 +297,52 @@ class NgaAstRenderPolicyTest {
         assertEquals("30", cells[0].attributes["width"])
         assertEquals("2", cells[1].attributes["colspan"])
         assertEquals("30", cells[1].attributes["width"])
+    }
+
+    @Test
+    fun commentsAndHotRepliesCarryDiceSeedIds() {
+        val row = post("[dice]1d100[/dice]").apply {
+            authorId = 10001
+            tid = 23437206
+            pid = 492817254
+            comments = mutableListOf(
+                ThreadPostInfo().apply {
+                    author = "自有种子评论"
+                    authorId = 20002
+                    tid = 23437206
+                    pid = 500000001
+                    rawContent = "[b]自有种子评论[/b]2026-12-11\n[dice]1d100[/dice]"
+                },
+                ThreadPostInfo().apply {
+                    author = "缺省种子评论"
+                    rawContent = "[b]缺省种子评论[/b]2026-12-11\n[dice]1d100[/dice]"
+                }
+            )
+            hotReplies = mutableListOf(
+                ThreadPostInfo().apply {
+                    author = "热评作者"
+                    authorId = 30003
+                    tid = 23437206
+                    pid = 500000002
+                    lou = 8
+                    rawContent = "[dice]1d100[/dice]"
+                }
+            )
+        }
+
+        val astPost = NgaAstRenderPolicy.parsePostIfSupported(row)!!
+        assertEquals(20002, astPost.comments[0].authorId)
+        assertEquals(23437206, astPost.comments[0].tid)
+        assertEquals(500000001, astPost.comments[0].pid)
+
+        // 评论对象缺 ID 时回退宿主楼层种子，不退回 0/0/0
+        assertEquals(10001, astPost.comments[1].authorId)
+        assertEquals(23437206, astPost.comments[1].tid)
+        assertEquals(492817254, astPost.comments[1].pid)
+
+        assertEquals(30003, astPost.hotReplies[0].authorId)
+        assertEquals(23437206, astPost.hotReplies[0].tid)
+        assertEquals(500000002, astPost.hotReplies[0].pid)
     }
 
     @Test

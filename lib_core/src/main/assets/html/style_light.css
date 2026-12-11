@@ -5,3 +5,9 @@ body {
 div.quote {
     background-color: #E8E8E8;
 }
+
+div.dice {
+    background-color: #E1C8A7;
+    color: #6B2D25;
+    border-color: #B9986E;
+}

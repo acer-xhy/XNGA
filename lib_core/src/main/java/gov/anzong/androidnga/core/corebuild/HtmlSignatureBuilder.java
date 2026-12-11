@@ -19,7 +19,13 @@ public class HtmlSignatureBuilder implements IHtmlBuild {
         if (TextUtils.isEmpty(htmlData.getSignature())) {
             return "";
         } else {
-            return String.format(HTML_VOTE, ForumDecoder.decode(htmlData.getSignature(), htmlData));
+            boolean prev = htmlData.isSignatureContent();
+            htmlData.setSignatureContent(true);
+            try {
+                return String.format(HTML_VOTE, ForumDecoder.decode(htmlData.getSignature(), htmlData));
+            } finally {
+                htmlData.setSignatureContent(prev);
+            }
         }
     }
 }

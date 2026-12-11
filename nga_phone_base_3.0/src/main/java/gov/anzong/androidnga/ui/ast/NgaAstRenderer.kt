@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,12 +65,16 @@ import com.client.androidnga.core.ast.NgaNode
 import com.client.androidnga.core.data.model.ImageDimension
 import com.client.androidnga.core.image.NgaImageHost
 import com.client.androidnga.core.image.NgaImageSize
+import com.client.androidnga.core.image.NgaSignatureImagePolicy
 import com.justwen.androidnga.ui.compose.widget.GlideAsyncImage
 import gov.anzong.androidnga.Utils
 import gov.anzong.androidnga.db.cache.ImageSizeStore
 import gov.anzong.androidnga.db.cache.PerfTrace
+import gov.anzong.androidnga.core.decode.ForumDiceDecoder
 import gov.anzong.androidnga.core.decode.ForumEmoticonDecoder
 import sp.phone.util.NgaLinkRouter
+import java.net.URLEncoder
+import java.util.IdentityHashMap
 import kotlin.math.roundToInt
 
 /**
@@ -88,8 +93,15 @@ fun NgaAstContent(
     textStyle: TextStyle = MaterialTheme.typography.bodyMedium,
     baseFontPx: Float = NgaAstStyles.BODY_FONT_PX,
     emoticonSize: Int = 20,
+    authorId: Int = 0,
+    tid: Int = 0,
+    pid: Int = 0,
+    isSignature: Boolean = false,
 ) {
     val config = remember(baseFontPx, emoticonSize) { AstConfig(baseFontPx, emoticonSize) }
+    val diceResults = remember(document, authorId, tid, pid) {
+        evaluateDiceNodes(document.nodes, authorId, tid, pid)
+    }
     val context = LocalContext.current
     // 链接点击统一接管。LinkAnnotation.Url 不带 listener 时默认把 url 交给系统打开，
     // 结果连 NGA 自己的帖子链接也会跳外部浏览器；这里换成应用内路由，
@@ -112,6 +124,8 @@ fun NgaAstContent(
             CompositionLocalProvider(
                 LocalAstConfig provides config,
                 LocalUriHandler provides linkHandler,
+                LocalDiceResults provides diceResults,
+                LocalIsSignature provides isSignature,
             ) {
                 RenderNodes(document.nodes, textStyle)
             }
@@ -123,6 +137,17 @@ fun NgaAstContent(
 internal data class AstConfig(val baseFontPx: Float, val emoticonSize: Int)
 
 private val LocalAstConfig = compositionLocalOf { AstConfig(NgaAstStyles.BODY_FONT_PX, 20) }
+
+/** 当 `[url]` / `[link]` 包裹图片等块级节点时，向下透传目标链接供图片与同行文字点击跳转 */
+private val LocalLinkOverride = compositionLocalOf<String?> { null }
+
+/** 当前子树是否处于签名档内：用于对非白名单外链图降级成链接 */
+private val LocalIsSignature = compositionLocalOf { false }
+
+/** 本楼按文档顺序算出的 `[dice]` 结果表（按节点身份索引，允许同楼出现多个同表达式骰子） */
+internal val LocalDiceResults = compositionLocalOf<Map<NgaNode.Tagged, ForumDiceDecoder.DiceResult>> {
+    emptyMap()
+}
 
 private sealed class Chunk {
     data class Inline(val nodes: List<NgaNode>) : Chunk()
@@ -155,6 +180,8 @@ data class NgaAstPost(
      * 真正的「不是真实帖子」由 [tid] 为 0 表示（样例页面、纯文档预览）。
      */
     val pid: Int = 0,
+    /** 发帖人 uid，与 [tid]、[pid] 一起作为 `[dice]` 确定性随机种子 */
+    val authorId: Int = 0,
     /**
      * 这一楼的图片尺寸表，**是 [com.client.androidnga.core.data.model.ThreadPostInfo.imageSizes]
      * 的同一个实例**，不是拷贝：图片加载完成后往这里写，等于同时写进了内存楼层对象，
@@ -207,6 +234,7 @@ data class NgaAstHotReply(
     val avatarUrl: String?,
     val postTime: String?,
     val content: NgaDocument?,
+    val authorId: Int = 0,
 )
 
 /** 楼中楼的一条：头像 + 加粗作者(时间) + 正文 */
@@ -215,6 +243,9 @@ data class NgaAstComment(
     val avatarUrl: String?,
     val postTime: String?,
     val content: NgaDocument?,
+    val authorId: Int = 0,
+    val tid: Int = 0,
+    val pid: Int = 0,
 )
 
 /** 附件：图片给缩略图，音视频给文件名 */
@@ -312,7 +343,7 @@ class NgaAstVote(
 
 private val BLOCK_TAGS = setOf(
     "quote", "collapse", "table", "list", "code", "align", "img",
-    "flash", "video", "audio", "hr"
+    "flash", "video", "audio", "hr", "h", "dice"
 )
 
 @Composable
@@ -417,7 +448,16 @@ internal fun trimEdgeBreaks(nodes: List<NgaNode>): List<NgaNode> {
 internal fun isBlockNode(node: NgaNode): Boolean {
     return when (node) {
         is NgaNode.Image, is NgaNode.Media -> true
-        is NgaNode.Tagged -> node.tag in BLOCK_TAGS
+        is NgaNode.Tagged -> node.tag in BLOCK_TAGS ||
+            ((node.tag == "url" || node.tag == "link") && containsBlockNode(node.children))
+        else -> false
+    }
+}
+
+private fun containsBlockNode(nodes: List<NgaNode>): Boolean = nodes.any { node ->
+    when (node) {
+        is NgaNode.Image, is NgaNode.Media -> true
+        is NgaNode.Tagged -> node.tag in BLOCK_TAGS || containsBlockNode(node.children)
         else -> false
     }
 }
@@ -425,7 +465,7 @@ internal fun isBlockNode(node: NgaNode): Boolean {
 @Composable
 private fun RenderBlock(node: NgaNode, textStyle: TextStyle) {
     when (node) {
-        is NgaNode.Image -> AstImage(node)
+        is NgaNode.Image -> AstImage(node, textStyle)
         is NgaNode.Media -> AstMedia(node)
         is NgaNode.Tagged -> when (node.tag) {
             "quote" -> QuoteBlock(node, textStyle)
@@ -434,9 +474,103 @@ private fun RenderBlock(node: NgaNode, textStyle: TextStyle) {
             "list" -> ListBlock(node, textStyle)
             "code" -> CodeBlock(node, textStyle)
             "align" -> AlignBlock(node, textStyle)
+            "h" -> HeadingDividerBlock(node, textStyle)
+            "dice" -> DiceBlock(node, textStyle)
+            "url", "link" -> UrlBlock(node, textStyle)
             else -> RenderInlineOnly(node, textStyle)
         }
         else -> RenderInlineOnly(node, textStyle)
+    }
+}
+
+/**
+ * `===标题===` / `[h]标题[/h]` 渲染为加粗放大（1.15x）小标题 + 下划线分割线；
+ * 空内容（`======` / `[h][/h]`）仅画紧凑分割线。
+ */
+@Composable
+private fun HeadingDividerBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
+    val contentNodes = trimEdgeBreaks(node.children)
+    val titleInline = if (contentNodes.isEmpty()) null else buildInlineText(contentNodes).takeIf { it.text.isNotBlank() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                top = if (titleInline != null) 14.dp else 6.dp,
+                bottom = 6.dp,
+            )
+    ) {
+        if (titleInline != null) {
+            Text(
+                text = titleInline.text,
+                inlineContent = titleInline.inlineContent,
+                style = textStyle.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = textStyle.fontSize * NgaAstStyles.HEADING_SCALE,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 3.dp)
+            )
+        }
+        HorizontalDivider(
+            thickness = NgaAstStyles.HAIRLINE,
+            color = NgaAstStyles.TABLE_BORDER,
+        )
+    }
+}
+
+/**
+ * `[dice]` 掷骰卡片：对齐 NGA 网页版 `table.dice` 的暖色底框样式，亮暗主题分别配色。
+ */
+@Composable
+private fun DiceBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
+    val diceResults = LocalDiceResults.current
+    val result = diceResults[node] ?: ForumDiceDecoder.DiceRoller(
+        authorId = 0,
+        tid = 0,
+        pid = 0,
+        deterministicFallback = true,
+    ).roll(node.childrenText())
+    val dark = NgaAstStyles.isDark()
+    val shape = RoundedCornerShape(NgaAstStyles.DICE_CORNER_RADIUS)
+    val body = buildAnnotatedString {
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+            append("ROLL:${result.expression}")
+        }
+        if (result.outOfLimit) {
+            append("=OUT OF LIMIT")
+        } else {
+            append("=${result.detail}=")
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                append(result.sum.toString())
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .background(NgaAstStyles.diceBackground(dark), shape)
+            .border(NgaAstStyles.HAIRLINE, NgaAstStyles.diceBorder(dark), shape)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = body,
+            style = textStyle.copy(color = NgaAstStyles.diceText(dark)),
+        )
+    }
+}
+
+/**
+ * `[url=...][img]...[/img][/url]` 这类包裹了块级子节点的链接块：
+ * 把解析后的目标链接通过 [LocalLinkOverride] 往下传，子图片点击走链接路由而非大图查看，
+ * 同块内的纯文本也自动带上链接样式与点击。
+ */
+@Composable
+private fun UrlBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
+    val href = resolveLinkUrl(node.attributes["href"]?.takeIf { it.isNotBlank() } ?: node.childrenText())
+    CompositionLocalProvider(LocalLinkOverride provides href) {
+        RenderNodes(node.children, textStyle)
     }
 }
 
@@ -600,11 +734,46 @@ private val LocalTextAlign = compositionLocalOf<TextAlign?> { null }
  * `maxWidth` 取父容器的实际宽（dp），宽图缩到父宽、窄图保持原尺寸。
  */
 @Composable
-private fun AstImage(node: NgaNode.Image) {
+private fun AstImage(node: NgaNode.Image, textStyle: TextStyle) {
     val url = resolveImageUrl(node.url)
+    val linkOverride = LocalLinkOverride.current
+    // 签名档外链图白名单：非白名单外链（如已退役的 sig.ngacn.cc 或伪装域名）不加载图片，
+    // 降级为可点击链接，与 NGA 网页版口径对齐且避免出现大块加载失败占位框。
+    if (LocalIsSignature.current && !NgaSignatureImagePolicy.isAllowed(node.url)) {
+        val target = linkOverride?.takeIf { it.isNotBlank() } ?: url
+        val linkText = buildAnnotatedString {
+            withLink(
+                LinkAnnotation.Url(
+                    url = target,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = NgaAstStyles.LINK_COLOR,
+                            textDecoration = TextDecoration.Underline,
+                        )
+                    )
+                )
+            ) {
+                append(url)
+            }
+        }
+        Text(
+            text = linkText,
+            style = textStyle,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        return
+    }
     val context = LocalContext.current
-    // 和 WebView 里点图一致：进 App 内的 ImageZoomActivity 看大图
-    Box(modifier = Modifier.clickable { openInAppGallery(context, arrayOf(url), url) }) {
+    // 外层是 [url=...][img]...[/img][/url] 时点击走链接路由；普通图片进 App 内的 ImageZoomActivity 看大图
+    Box(
+        modifier = Modifier.clickable {
+            if (!linkOverride.isNullOrBlank()) {
+                openNgaLink(context, linkOverride)
+            } else {
+                openInAppGallery(context, arrayOf(url), url)
+            }
+        }
+    ) {
         // node.width/height 优先：解析阶段已经从 `[img width=.. height=..]` 或附件文件名的
         // 36 进制编码里定好了；尺寸表的键用**原始 URL**（补域名之前的形态），
         // 解析层写进去的就是这一串，两边必须对得上。
@@ -825,6 +994,7 @@ private fun recordLoadedSize(sink: AstImageSizeSink?, key: String, width: Int, h
 /**
  * `[flash=video]` / `[flash=audio]`：WebView 里是原生 video/audio 标签，
  * 原生侧不内嵌播放器，做成外链卡片，点开交给系统。
+ * 相对附件路径（如 `./mon_...`）经 [resolveMediaUrl] 补全附件域名后再绑定跳转。
  */
 @Composable
 private fun AstMedia(node: NgaNode.Media) {
@@ -833,9 +1003,14 @@ private fun AstMedia(node: NgaNode.Media) {
         MediaKind.AUDIO -> "♪ 音频"
         MediaKind.LINK -> "打开媒体"
     }
+    val resolvedUrl = resolveMediaUrl(node.url)
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Text(text = label, color = NgaAstStyles.LINK_COLOR, style = MaterialTheme.typography.bodyMedium)
-        AstLinkText(text = node.url, action = node.url)
+        if (resolvedUrl != null) {
+            AstLinkText(text = resolvedUrl, action = resolvedUrl)
+        } else {
+            Text(text = node.url, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
@@ -929,8 +1104,21 @@ internal fun buildInlineText(nodes: List<NgaNode>): InlineTextResult {
         }
     }
 
+    val linkOverride = LocalLinkOverride.current
+    val diceResults = LocalDiceResults.current
     val text = buildAnnotatedString {
-        appendInline(nodes, SpanStyle(), stickerAssets, config.baseFontPx)
+        if (!linkOverride.isNullOrBlank()) {
+            withLink(
+                LinkAnnotation.Url(
+                    url = linkOverride,
+                    styles = TextLinkStyles(style = SpanStyle(color = NgaAstStyles.LINK_COLOR))
+                )
+            ) {
+                appendInline(nodes, SpanStyle(), stickerAssets, config.baseFontPx, diceResults)
+            }
+        } else {
+            appendInline(nodes, SpanStyle(), stickerAssets, config.baseFontPx, diceResults)
+        }
     }
     return InlineTextResult(text, inlineContent)
 }
@@ -964,6 +1152,7 @@ private fun AnnotatedString.Builder.appendInline(
     style: SpanStyle,
     stickerAssets: Map<String, String>,
     baseFontPx: Float,
+    diceResults: Map<NgaNode.Tagged, ForumDiceDecoder.DiceResult>,
 ) {
     nodes.forEach { node ->
         when (node) {
@@ -977,14 +1166,20 @@ private fun AnnotatedString.Builder.appendInline(
                     append("[${node.name.substringAfter(':')}]")
                 }
             }
-            is NgaNode.Mention -> withStyle(
-                style.copy(color = NgaAstStyles.LINK_COLOR, fontWeight = FontWeight.Bold)
-            ) {
-                append("@${node.name}")
+            is NgaNode.Mention -> {
+                val mentionStyle = style.copy(color = NgaAstStyles.LINK_COLOR, fontWeight = FontWeight.Bold)
+                val url = resolveMentionUrl(node.name)
+                if (url != null) {
+                    withLink(LinkAnnotation.Url(url = url, styles = TextLinkStyles(style = mentionStyle))) {
+                        append("@${node.name}")
+                    }
+                } else {
+                    withStyle(mentionStyle) { append("@${node.name}") }
+                }
             }
             is NgaNode.Image -> append("[图片]")
             is NgaNode.Media -> append("[媒体]")
-            is NgaNode.Tagged -> appendTaggedInline(node, style, stickerAssets, baseFontPx)
+            is NgaNode.Tagged -> appendTaggedInline(node, style, stickerAssets, baseFontPx, diceResults)
         }
     }
 }
@@ -994,34 +1189,36 @@ private fun AnnotatedString.Builder.appendTaggedInline(
     style: SpanStyle,
     stickerAssets: Map<String, String>,
     baseFontPx: Float,
+    diceResults: Map<NgaNode.Tagged, ForumDiceDecoder.DiceResult>,
 ) {
     when (node.tag) {
         "b" -> withStyle(style.copy(fontWeight = FontWeight.Bold)) {
-            appendInline(node.children, style.copy(fontWeight = FontWeight.Bold), stickerAssets, baseFontPx)
+            appendInline(node.children, style.copy(fontWeight = FontWeight.Bold), stickerAssets, baseFontPx, diceResults)
         }
         "i" -> withStyle(style.copy(fontStyle = FontStyle.Italic)) {
-            appendInline(node.children, style.copy(fontStyle = FontStyle.Italic), stickerAssets, baseFontPx)
+            appendInline(node.children, style.copy(fontStyle = FontStyle.Italic), stickerAssets, baseFontPx, diceResults)
         }
         "u" -> withStyle(style.copy(textDecoration = TextDecoration.Underline)) {
-            appendInline(node.children, style.copy(textDecoration = TextDecoration.Underline), stickerAssets, baseFontPx)
+            appendInline(node.children, style.copy(textDecoration = TextDecoration.Underline), stickerAssets, baseFontPx, diceResults)
         }
         "del" -> withStyle(style.copy(textDecoration = TextDecoration.LineThrough)) {
-            appendInline(node.children, style.copy(textDecoration = TextDecoration.LineThrough), stickerAssets, baseFontPx)
+            appendInline(node.children, style.copy(textDecoration = TextDecoration.LineThrough), stickerAssets, baseFontPx, diceResults)
         }
         "color" -> {
             val color = NgaAstCssColors.parse(node.attributes["color"] ?: node.attributes["value"])
             val next = if (color != null) style.copy(color = color) else style
-            withStyle(next) { appendInline(node.children, next, stickerAssets, baseFontPx) }
+            withStyle(next) { appendInline(node.children, next, stickerAssets, baseFontPx, diceResults) }
         }
         "size" -> {
             val size = parseFontSize(node.attributes["size"] ?: node.attributes["value"], baseFontPx)
             val next = if (size != null) style.copy(fontSize = size) else style
-            withStyle(next) { appendInline(node.children, next, stickerAssets, baseFontPx) }
+            withStyle(next) { appendInline(node.children, next, stickerAssets, baseFontPx, diceResults) }
         }
         "url", "link" -> {
-            val href = node.attributes["href"]?.takeIf { it.isNotBlank() } ?: node.childrenText()
-            if (href.isNullOrBlank() || !href.startsWith("http")) {
-                appendInline(node.children, style, stickerAssets, baseFontPx)
+            val rawHref = node.attributes["href"]?.takeIf { it.isNotBlank() } ?: node.childrenText()
+            val href = resolveLinkUrl(rawHref)
+            if (href == null) {
+                appendInline(node.children, style, stickerAssets, baseFontPx, diceResults)
             } else {
                 withLink(
                     LinkAnnotation.Url(
@@ -1031,21 +1228,175 @@ private fun AnnotatedString.Builder.appendTaggedInline(
                         )
                     )
                 ) {
-                    appendInline(node.children, style, stickerAssets, baseFontPx)
+                    appendInline(node.children, style, stickerAssets, baseFontPx, diceResults)
                 }
             }
         }
         "uid", "tid", "pid", "at" -> {
             val next = style.copy(color = NgaAstStyles.LINK_COLOR, fontWeight = FontWeight.Bold)
-            withStyle(next) { appendInline(node.children, next, stickerAssets, baseFontPx) }
+            val url = resolveNgaTagUrl(node.tag, node.attributes, node.childrenText())
+            val emptyFallback = when (node.tag) {
+                "pid" -> "Reply"
+                "tid" -> "Topic"
+                else -> null
+            }
+            if (url != null) {
+                withLink(LinkAnnotation.Url(url = url, styles = TextLinkStyles(style = next))) {
+                    if (node.children.isEmpty() && emptyFallback != null) {
+                        append(emptyFallback)
+                    } else {
+                        appendInline(node.children, next, stickerAssets, baseFontPx, diceResults)
+                    }
+                }
+            } else {
+                withStyle(next) {
+                    if (node.children.isEmpty() && emptyFallback != null) {
+                        append(emptyFallback)
+                    } else {
+                        appendInline(node.children, next, stickerAssets, baseFontPx, diceResults)
+                    }
+                }
+            }
         }
-        "dice" -> withStyle(style.copy(color = NgaAstStyles.LINK_COLOR)) {
-            append("[")
-            appendInline(node.children, style, stickerAssets, baseFontPx)
-            append("]")
+        "dice" -> {
+            val result = diceResults[node] ?: ForumDiceDecoder.DiceRoller(
+                authorId = 0,
+                tid = 0,
+                pid = 0,
+                deterministicFallback = true,
+            ).roll(node.childrenText())
+            val bold = style.copy(fontWeight = FontWeight.Bold)
+            withStyle(bold) { append("ROLL:${result.expression}") }
+            if (result.outOfLimit) {
+                append("=OUT OF LIMIT")
+            } else {
+                append("=${result.detail}=")
+                withStyle(bold) { append(result.sum.toString()) }
+            }
         }
-        "align" -> appendInline(node.children, style, stickerAssets, baseFontPx)
-        else -> appendInline(node.children, style, stickerAssets, baseFontPx)
+        "align" -> appendInline(node.children, style, stickerAssets, baseFontPx, diceResults)
+        else -> appendInline(node.children, style, stickerAssets, baseFontPx, diceResults)
+    }
+}
+
+/**
+ * 按文档顺序遍历全部 `[dice]` 节点，复用同一份 [ForumDiceDecoder.DiceRoller] 推进随机种子，
+ * 与 WebView 通道和 NGA 网页版算出完全一致的结果。
+ */
+internal fun evaluateDiceNodes(
+    nodes: List<NgaNode>,
+    authorId: Int,
+    tid: Int,
+    pid: Int,
+): Map<NgaNode.Tagged, ForumDiceDecoder.DiceResult> {
+    val result = IdentityHashMap<NgaNode.Tagged, ForumDiceDecoder.DiceResult>()
+    var roller: ForumDiceDecoder.DiceRoller? = null
+    fun walk(list: List<NgaNode>) {
+        list.forEach { node ->
+            if (node is NgaNode.Tagged) {
+                if (node.tag == "dice") {
+                    val r = roller ?: ForumDiceDecoder.DiceRoller(
+                        authorId = authorId,
+                        tid = tid,
+                        pid = pid,
+                        deterministicFallback = true,
+                    ).also { roller = it }
+                    result[node] = r.roll(node.childrenText())
+                } else {
+                    walk(node.children)
+                }
+            }
+        }
+    }
+    walk(nodes)
+    return result
+}
+
+/**
+ * `[url]` / `[link]` 地址补全：
+ * - `http://` / `https://` 原样保留；
+ * - `//example.com/...` 补 `https:`；
+ * - `/read.php?tid=...` 等站内相对路径拼当前 NGA 域名，供 `NgaLinkRouter` 拦截进应用内页面。
+ */
+internal fun resolveLinkUrl(raw: String?, host: String = Utils.getNGAHost()): String? {
+    val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return when {
+        trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+        trimmed.startsWith("//") -> "https:$trimmed"
+        trimmed.startsWith("/") -> host.trimEnd('/') + trimmed
+        else -> null
+    }
+}
+
+/**
+ * `[flash]` / `[flash=video]` / `[flash=audio]` / `[video]` / `[audio]` 地址补全：
+ * - `./mon_...`、`mon_...`、`attachments/...` 相对附件路径落到 [NgaImageHost.ATTACH_HOST] 的 `/attachments/` 下
+ *   （保持 `http://`，与 `ForumBasicDecoder` / `resolveImageUrl` 一致）；
+ * - 其余走 [resolveLinkUrl]（拒绝 `javascript:` 等非 HTTP(S) 协议）。
+ */
+internal fun resolveMediaUrl(
+    raw: String?,
+    host: String = Utils.getNGAHost(),
+    attachHost: String = NgaImageHost.ATTACH_HOST,
+): String? {
+    val url = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val attachPath = url.removePrefix("./").removePrefix("/")
+    if (attachPath.startsWith("mon_", ignoreCase = true) ||
+        attachPath.startsWith("attachments/", ignoreCase = true)
+    ) {
+        val rest = if (attachPath.startsWith("attachments/", ignoreCase = true)) {
+            attachPath.substring("attachments/".length)
+        } else {
+            attachPath
+        }
+        return "http://$attachHost/attachments/$rest"
+    }
+    return resolveLinkUrl(url, host)
+}
+
+internal fun resolveMentionUrl(name: String?, host: String = Utils.getNGAHost()): String? {
+    val clean = name?.trim()?.removePrefix("@")?.takeIf { it.isNotEmpty() } ?: return null
+    val encoded = URLEncoder.encode(clean, "UTF-8")
+    return "${host.trimEnd('/')}/nuke.php?func=ucp&username=$encoded"
+}
+
+/**
+ * 把 `[tid]` / `[pid]` / `[uid]` / `[at]` 转成站内 URL，交给 [NgaLinkRouter] 统一跳帖子或个人主页。
+ * 匿名楼层（`uid <= 0`）返回 null，只保留高亮文字不提供无效跳转。
+ */
+internal fun resolveNgaTagUrl(
+    tag: String,
+    attributes: Map<String, String>,
+    childrenText: String,
+    host: String = Utils.getNGAHost(),
+): String? {
+    val base = host.trimEnd('/')
+    return when (tag) {
+        "tid" -> {
+            val tid = (attributes["tid"] ?: attributes["value"] ?: childrenText).trim()
+            if (tid.isNotEmpty() && tid.all { it.isDigit() }) "$base/read.php?tid=$tid" else null
+        }
+        "pid" -> {
+            val raw = (attributes["pid"] ?: attributes["value"] ?: childrenText).trim()
+            if (raw.isEmpty()) return null
+            val parts = raw.split(',')
+            val pid = parts.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() && it.all { c -> c.isDigit() } }
+                ?: return null
+            val tid = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() && it.all { c -> c.isDigit() } }
+            if (tid != null) "$base/read.php?searchpost=1&pid=$pid&tid=$tid" else "$base/read.php?pid=$pid"
+        }
+        "uid" -> {
+            val uid = (attributes["uid"] ?: attributes["value"]).orEmpty().trim()
+            val num = uid.toLongOrNull()
+            if (num != null && num > 0L && uid.all { it.isDigit() }) {
+                "$base/nuke.php?func=ucp&uid=$uid"
+            } else {
+                null
+            }
+        }
+        "at" -> resolveMentionUrl(attributes["value"] ?: childrenText, host)
+        else -> null
     }
 }
 

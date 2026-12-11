@@ -53,17 +53,39 @@ object NgaAstParser {
             .replace("\r\n", "\n")
             .replace('\r', '\n')
 
+        return NgaDocument(raw, parseNodes(text, headingDepth = 0))
+    }
+
+    private fun parseNodes(text: String, headingDepth: Int): List<NgaNode> {
         val root = Frame("")
         val stack = ArrayDeque<Frame>()
         stack.addLast(root)
 
         var index = 0
         while (index < text.length) {
+            if (text[index] == '\n') {
+                stack.last().children.add(NgaNode.Break())
+                index++
+                continue
+            }
+
             val brEnd = brEnd(text, index)
             if (brEnd > index) {
                 stack.last().children.add(NgaNode.Break())
                 index = brEnd
                 continue
+            }
+
+            if (headingDepth < 2 &&
+                isAtLineStart(stack) &&
+                !isInsideVerbatimTag(stack) &&
+                startsHeadingAtLineStart(text, index)
+            ) {
+                val headingEnd = tryConsumeHeadingLine(text, index, stack, headingDepth)
+                if (headingEnd > index) {
+                    index = headingEnd
+                    continue
+                }
             }
 
             if (text[index] == '[') {
@@ -115,7 +137,63 @@ object NgaAstParser {
             closeTop(stack)
         }
 
-        return NgaDocument(raw, root.children)
+        return root.children
+    }
+
+    private val VERBATIM_HEADING_EXCLUDED = setOf(
+        "code", "img", "url", "link", "flash", "video", "audio", "dice"
+    )
+
+    private fun isInsideVerbatimTag(stack: ArrayDeque<Frame>): Boolean =
+        stack.any { it.tag in VERBATIM_HEADING_EXCLUDED }
+
+    private fun isAtLineStart(stack: ArrayDeque<Frame>): Boolean {
+        val children = stack.last().children
+        if (children.isEmpty()) return true
+        val last = children.last()
+        return last is NgaNode.Break || (last is NgaNode.Tagged && last.tag == "h")
+    }
+
+    /** 允许行首前导空格/制表符，与 WebView 侧 `ForumBasicDecoder.decodeHeadingDividers` 的 `line.trim()` 口径对齐 */
+    private fun startsHeadingAtLineStart(text: String, index: Int): Boolean {
+        var p = index
+        while (p < text.length && (text[p] == ' ' || text[p] == '\t')) p++
+        return text.startsWith("===", p)
+    }
+
+    /**
+     * 线性扫描单行 `===标题===` / `======`（等价于 `[h]标题[/h]` / `[h][/h]`），
+     * 不走正则避免回溯卡死；只认行首起、行尾止且总长至少 6 个字符的写法。
+     */
+    private fun tryConsumeHeadingLine(
+        text: String,
+        start: Int,
+        stack: ArrayDeque<Frame>,
+        headingDepth: Int,
+    ): Int {
+        var lineEnd = start
+        while (lineEnd < text.length) {
+            if (text[lineEnd] == '\n') break
+            if (text[lineEnd] == '<' && brEnd(text, lineEnd) > lineEnd) break
+            lineEnd++
+        }
+        val trimmed = text.substring(start, lineEnd).trim()
+        if (trimmed.length < 6 || !trimmed.startsWith("===") || !trimmed.endsWith("===")) {
+            return -1
+        }
+        var lead = 0
+        while (lead < trimmed.length && trimmed[lead] == '=') lead++
+        if (lead == trimmed.length) {
+            stack.last().children.add(NgaNode.Tagged(tag = "h"))
+            return lineEnd
+        }
+        var trail = 0
+        while (trail < trimmed.length - lead && trimmed[trimmed.length - 1 - trail] == '=') trail++
+        if (lead < 3 || trail < 3) return -1
+        val inner = trimmed.substring(lead, trimmed.length - trail).trim()
+        val innerNodes = if (inner.isEmpty()) emptyList() else parseNodes(inner, headingDepth + 1)
+        stack.last().children.add(NgaNode.Tagged(tag = "h", children = innerNodes))
+        return lineEnd
     }
 
     private fun handleStart(stack: ArrayDeque<Frame>, token: Token.Start) {
@@ -299,10 +377,14 @@ object NgaAstParser {
         }
 
         if (inside.startsWith("s:")) {
-            return Token.Sticker(inside.substring(2).trim(), raw)
+            val payload = inside.substring(2).trim()
+            val sep = payload.indexOf(':')
+            // 仅两段式 [s:分类:表情名] 才视为表情节点；旧版 [s:1] 等无分类写法保留纯文本，与 WebView 对齐。
+            if (sep <= 0 || sep >= payload.lastIndex) return null
+            return Token.Sticker(payload, raw)
         }
         // 兼容不带 s: 前缀的写法，例如 [ac:笑哭]、[a2:笑]。
-        if (inside.matches(Regex("(ac|a2|ng|pst|dt|pg):.*"))) {
+        if (inside.matches(Regex("(ac|a2|ng|pst|dt|pg):.+"))) {
             return Token.Sticker(inside.trim(), raw)
         }
         if (inside.startsWith("@")) {
@@ -358,7 +440,7 @@ object NgaAstParser {
     private fun nextSpecial(text: String, from: Int): Int {
         var i = from
         while (i < text.length) {
-            if (text[i] == '[') return i
+            if (text[i] == '[' || text[i] == '\n') return i
             if (text[i] == '<' && brEnd(text, i) > i) return i
             i++
         }

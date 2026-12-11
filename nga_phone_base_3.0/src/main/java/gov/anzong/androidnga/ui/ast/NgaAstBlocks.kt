@@ -23,6 +23,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,7 +92,12 @@ internal fun TableBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
         rows.forEach { row ->
             val cells = rowCells(row)
             if (cells.isEmpty()) {
-                Box(modifier = Modifier.padding(2.dp)) {
+                Box(
+                    modifier = Modifier.padding(
+                        horizontal = NgaAstStyles.TABLE_CELL_PADDING_H,
+                        vertical = NgaAstStyles.TABLE_CELL_PADDING_V,
+                    )
+                ) {
                     RenderNodes(row.children, cellStyle)
                 }
                 return@forEach
@@ -106,7 +112,10 @@ internal fun TableBlock(node: NgaNode.Tagged, textStyle: TextStyle) {
                     val cellModifier = Modifier
                         .weight(if (weight > 0f) weight else 1f)
                         .drawBehind { drawCellGrid(borderColor) }
-                        .padding(2.dp)
+                        .padding(
+                            horizontal = NgaAstStyles.TABLE_CELL_PADDING_H,
+                            vertical = NgaAstStyles.TABLE_CELL_PADDING_V,
+                        )
                     Box(modifier = cellModifier) {
                         val cellNodes = trimEdgeBreaks(cell.children)
                         if (cell.tag == "th") {
@@ -198,26 +207,31 @@ internal fun CommentsBlock(comments: List<NgaAstComment>, textStyle: TextStyle) 
                     // WebView 里「加粗作者 (时间)」和评论正文是连排的，中间不换行；
                     // 只有正文里出现块级元素（图片、引用等）时才退回上下两段。
                     val bodyNodes = comment.content?.nodes.orEmpty()
+                    val diceResults = remember(comment.content, comment.authorId, comment.tid, comment.pid) {
+                        evaluateDiceNodes(bodyNodes, comment.authorId, comment.tid, comment.pid)
+                    }
                     val head = buildString {
                         append(comment.author.orEmpty())
                         if (!comment.postTime.isNullOrBlank()) append(" (").append(comment.postTime).append(")")
                     }
-                    if (bodyNodes.any { isBlockNode(it) }) {
-                        Text(text = head, style = textStyle.copy(fontWeight = FontWeight.Bold))
-                        RenderNodes(bodyNodes, textStyle)
-                    } else {
-                        val inline = buildInlineText(bodyNodes)
-                        val merged = buildAnnotatedString {
-                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                                append(head)
+                    CompositionLocalProvider(LocalDiceResults provides diceResults) {
+                        if (bodyNodes.any { isBlockNode(it) }) {
+                            Text(text = head, style = textStyle.copy(fontWeight = FontWeight.Bold))
+                            RenderNodes(bodyNodes, textStyle)
+                        } else {
+                            val inline = buildInlineText(bodyNodes)
+                            val merged = buildAnnotatedString {
+                                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                    append(head)
+                                }
+                                append(inline.text)
                             }
-                            append(inline.text)
+                            Text(
+                                text = merged,
+                                inlineContent = inline.inlineContent,
+                                style = textStyle,
+                            )
                         }
-                        Text(
-                            text = merged,
-                            inlineContent = inline.inlineContent,
-                            style = textStyle,
-                        )
                     }
                 }
             }
@@ -355,7 +369,13 @@ internal fun HotReplyBlock(
                     reply.author?.takeIf { it.isNotBlank() }?.let {
                         Text(text = it, style = nameStyle)
                     }
-                    RenderNodes(reply.content?.nodes.orEmpty(), textStyle)
+                    val replyNodes = reply.content?.nodes.orEmpty()
+                    val diceResults = remember(reply.content, reply.authorId, reply.tid, reply.pid) {
+                        evaluateDiceNodes(replyNodes, reply.authorId, reply.tid, reply.pid)
+                    }
+                    CompositionLocalProvider(LocalDiceResults provides diceResults) {
+                        RenderNodes(replyNodes, textStyle)
+                    }
                     // 网页版这里就是一行小灰字，点了回到被引用的那一楼。
                     // 原来按 read.php?tid=…&pid=… 起新页面，帖子页看到 pid 就只请求那一楼，
                     // 于是变成「另开一个只有一楼的新帖子」；网页版是原地滚过去。

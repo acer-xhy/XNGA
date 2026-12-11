@@ -134,4 +134,30 @@ internal object NgaAstStyles {
     val VOTE_BUTTON_DARK = Color(0xFF443830)
 
     fun voteButton(dark: Boolean): Color = if (dark) VOTE_BUTTON_DARK else VOTE_BUTTON_LIGHT
+
+    /**
+     * 掷骰子卡片（`[dice]`）：对齐 NGA 网页版 `table.dice` 与本仓库 `style*.css` 中 `div.dice`：
+     * 浅色档暖米底（#E1C8A7）+ 描边（#B9986E）+ 深棕字（#6B2D25）；
+     * 夜间档给同明度关系的暖深色卡片，保证可读性。
+     */
+    val DICE_BG_LIGHT = Color(0xFFE1C8A7)
+    val DICE_BG_DARK = Color(0xFF332B24)
+    val DICE_BORDER_LIGHT = Color(0xFFB9986E)
+    val DICE_BORDER_DARK = Color(0xFF6B5846)
+    val DICE_TEXT_LIGHT = Color(0xFF6B2D25)
+    val DICE_TEXT_DARK = Color(0xFFE0C4A8)
+    val DICE_CORNER_RADIUS = 3.dp
+
+    fun diceBackground(dark: Boolean): Color = if (dark) DICE_BG_DARK else DICE_BG_LIGHT
+
+    fun diceBorder(dark: Boolean): Color = if (dark) DICE_BORDER_DARK else DICE_BORDER_LIGHT
+
+    fun diceText(dark: Boolean): Color = if (dark) DICE_TEXT_DARK else DICE_TEXT_LIGHT
+
+    /** `===标题===` / `[h]标题[/h]` 相对正文字号比例，对齐 `ForumBasicDecoder` `font-size:1.15em` */
+    const val HEADING_SCALE = 1.15f
+
+    /** 表格单元格内边距，对齐 `ForumBasicDecoder` `padding:4px 6px` */
+    val TABLE_CELL_PADDING_H = 6.dp
+    val TABLE_CELL_PADDING_V = 4.dp
 }

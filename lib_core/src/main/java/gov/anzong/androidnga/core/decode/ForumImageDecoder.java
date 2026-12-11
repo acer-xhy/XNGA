@@ -2,6 +2,7 @@ package gov.anzong.androidnga.core.decode;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -9,6 +10,7 @@ import gov.anzong.androidnga.base.util.StringUtils;
 import gov.anzong.androidnga.common.util.EmoticonUtils;
 import com.client.androidnga.core.data.html.HtmlData;
 import com.client.androidnga.core.image.NgaImageHost;
+import com.client.androidnga.core.image.NgaSignatureImagePolicy;
 
 /**
  * Created by Justwen on 2018/8/25.
@@ -31,6 +33,8 @@ public class ForumImageDecoder implements IForumDecoder {
 
     private static final String REGEX_IMG_WITH_HTTP = IGNORE_CASE_TAG + "\\[img]\\s*(http[^\\[|\\]]+)\\s*\\[/img]";
 
+    private static final Pattern PATTERN_IMG_WITH_HTTP = Pattern.compile(REGEX_IMG_WITH_HTTP);
+
     private static final String REPLACE_IMG_WITH_HTTP = "<a href='$1'><img src='$1'></a>";
 
     // 跟网页版 __ATTACH_BASE_VIEW 保持一致；img.nga.178.com 在移动网络下常解析失败
@@ -49,7 +53,11 @@ public class ForumImageDecoder implements IForumDecoder {
         }
         String replace = String.format(REPLACE_IMG_NO_HTTP, attachmentHost, "$1");
         content = StringUtils.replaceAll(content, REGEX_IMG_NO_HTTP, replace);
-        content = StringUtils.replaceAll(content, REGEX_IMG_WITH_HTTP, REPLACE_IMG_WITH_HTTP);
+        if (htmlData != null && htmlData.isSignatureContent()) {
+            content = decodeSignatureHttpImages(content);
+        } else {
+            content = StringUtils.replaceAll(content, REGEX_IMG_WITH_HTTP, REPLACE_IMG_WITH_HTTP);
+        }
         content = StringUtils.replaceAll(content, "(http\\S+).gif.(thumb_s|medium|thumb|thumb_ss).jpg", "$1.gif");
         content = StringUtils.replaceAll(content, "<a href='(http\\S+).(png|jpg).(thumb_s|medium|thumb|thumb_ss).jpg'", "<a href='$1.$2'");
 
@@ -75,6 +83,40 @@ public class ForumImageDecoder implements IForumDecoder {
             }
         }
         return content;
+    }
+
+    private static String decodeSignatureHttpImages(String content) {
+        Matcher matcher = PATTERN_IMG_WITH_HTTP.matcher(content);
+        if (!matcher.find()) {
+            return content;
+        }
+        StringBuffer sb = new StringBuffer();
+        do {
+            String group = matcher.group(1);
+            String rawUrl = group == null ? "" : group.trim();
+            String replacement;
+            if (NgaSignatureImagePolicy.isAllowed(rawUrl)) {
+                replacement = "<a href='" + rawUrl + "'><img src='" + rawUrl + "'></a>";
+            } else {
+                String escaped = StringUtils.escapeHtml(rawUrl);
+                // 外层已由 [url=...] 打开 <a> 时仅输出链接文字，避免产生嵌套 <a>
+                if (isInsideAnchor(content, matcher.start())) {
+                    replacement = escaped;
+                } else {
+                    replacement = "<a href='" + escaped + "' style='color:#3181f4'>" + escaped + "</a>";
+                }
+            }
+            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+        } while (matcher.find());
+        matcher.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static boolean isInsideAnchor(String html, int index) {
+        String prefix = html.substring(0, index).toLowerCase(Locale.ROOT);
+        int lastClose = prefix.lastIndexOf("</a>");
+        int lastOpen = Math.max(prefix.lastIndexOf("<a "), prefix.lastIndexOf("<a\t"));
+        return lastOpen > lastClose;
     }
 
     @Override

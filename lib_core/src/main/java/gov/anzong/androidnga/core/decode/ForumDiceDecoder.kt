@@ -1,132 +1,167 @@
 package gov.anzong.androidnga.core.decode
 
-import gov.anzong.androidnga.common.base.JavaBean
 import com.client.androidnga.core.data.html.HtmlData
-import java.util.regex.Pattern
+import gov.anzong.androidnga.base.util.StringUtils
 import kotlin.math.floor
 
-// 计算掷骰子结果
+/**
+ * 计算 NGA `[dice]` 掷骰子结果。
+ *
+ * WebView 通道（[ForumDiceDecoder]）与原生 AST 通道共用 [DiceRoller]，
+ * 保证同一楼层（相同的 authorId / tid / pid）在同一顺序的多个 `[dice]` 下算出完全一致的结果。
+ * 同时支持加法与减法项（如 `2d6+3`、`d100-20`、`6d100+20-10+30`）及大小写 `d`/`D`。
+ */
 class ForumDiceDecoder : IForumDecoder {
 
-    class DiceData : JavaBean {
-        var txt: String? = null
-        var authorId = 0
-        var tid = 0
-        var pid = 0
-        var seedOffset = 0
-        var rndSeed = 0.0
-        var id: String? = null
-        var argsId: String? = null
-        var seed = 0.0
+    /** 单次掷骰的结构化结果，供 HTML 与 Compose 各自按样式排版 */
+    data class DiceResult(
+        val expression: String,
+        val detail: String,
+        val sum: Int,
+        val outOfLimit: Boolean = false,
+    ) {
+        fun toPlainText(): String =
+            if (outOfLimit) "ROLL:$expression=OUT OF LIMIT" else "ROLL:$expression=$detail=$sum"
+
+        fun toHtml(): String {
+            val safeExpr = StringUtils.escapeHtml(expression)
+            return if (outOfLimit) {
+                "<div class=\"dice\"><b>ROLL:$safeExpr</b>=OUT OF LIMIT</div>"
+            } else {
+                "<div class=\"dice\"><b>ROLL:$safeExpr</b>=$detail=<b>$sum</b></div>"
+            }
+        }
+    }
+
+    /**
+     * 一楼共享一个随机状态机：同楼出现多个 `[dice]` 时按顺序推进 [rndSeed]，
+     * 算法与 NGA 网页版 `js_bbcode.js` 的线性同余发生器保持一致。
+     */
+    class DiceRoller(
+        private val authorId: Int,
+        private val tid: Int,
+        private val pid: Int,
+        private val seedOffset: Int = 0,
+        private val deterministicFallback: Boolean = false,
+    ) {
+        private var rndSeed: Double = 0.0
+
+        private fun nextRandom(): Double {
+            if (rndSeed == 0.0) {
+                val base = authorId + tid + pid +
+                    if (tid > 10246184 || pid > 200188932) seedOffset else 0
+                rndSeed = base.toDouble()
+                if (rndSeed == 0.0) {
+                    rndSeed = if (deterministicFallback) DEFAULT_FALLBACK_SEED else floor(Math.random() * 10000)
+                }
+            }
+            rndSeed = (rndSeed * 9301 + 49297) % 233280
+            return rndSeed / 233280.0
+        }
+
+        fun roll(rawExpr: String): DiceResult {
+            val expr = rawExpr.trim()
+            if (expr.isEmpty()) {
+                return DiceResult(expr, "0", 0)
+            }
+            val terms = splitSignedTerms(expr)
+            if (terms.isEmpty()) {
+                return DiceResult(expr, "0", 0)
+            }
+            val detail = StringBuilder()
+            var sum = 0
+            var outOfLimit = false
+
+            for ((sign, termBody) in terms) {
+                val signChar = if (sign >= 0) '+' else '-'
+                val dIndex = termBody.indexOfFirst { it == 'd' || it == 'D' }
+                if (dIndex >= 0) {
+                    val left = termBody.substring(0, dIndex)
+                    val right = termBody.substring(dIndex + 1)
+                    val num = if (left.isEmpty()) 1 else (left.toIntOrNull() ?: 1)
+                    val covers = right.toIntOrNull() ?: 0
+                    if (num <= 0 || covers <= 0 || num > MAX_DICE_COUNT || covers > MAX_DICE_FACES) {
+                        outOfLimit = true
+                        detail.append(signChar).append("OUT OF LIMIT")
+                    } else {
+                        for (j in 0 until num) {
+                            val rolled = floor(nextRandom() * covers).toInt() + 1
+                            detail.append(signChar).append('d').append(covers).append('(').append(rolled).append(')')
+                            if (!outOfLimit) {
+                                sum += sign * rolled
+                            }
+                        }
+                    }
+                } else {
+                    val constant = termBody.toIntOrNull() ?: 0
+                    if (!outOfLimit) {
+                        sum += sign * constant
+                    }
+                    detail.append(signChar).append(constant)
+                }
+            }
+
+            val formattedDetail = if (detail.isNotEmpty() && detail[0] == '+') {
+                detail.substring(1)
+            } else {
+                detail.toString()
+            }
+            return DiceResult(
+                expression = expr,
+                detail = formattedDetail,
+                sum = if (outOfLimit) -1 else sum,
+                outOfLimit = outOfLimit,
+            )
+        }
     }
 
     override fun decode(content: String?, htmlData: HtmlData?): String {
-        val diceData = buildDiceData(htmlData!!)
-        return getRealDice(diceData, content!!)
-    }
-
-
-    private fun buildDiceData(htmlData: HtmlData): DiceData? {
+        if (content.isNullOrEmpty() || htmlData == null) {
+            return content.orEmpty()
+        }
         if (htmlData.uid == null || htmlData.pid == null || htmlData.tid == null) {
-            return null
-        }
-        val arg = DiceData()
-        arg.seed = 2110032.0
-        arg.authorId = htmlData.uid?.toIntOrNull() ?: 0
-        arg.pid = htmlData.pid?.toIntOrNull() ?: 0
-        arg.tid = htmlData.tid?.toIntOrNull() ?: 0
-        arg.id = "postcontent0"
-        val argsId =
-            if (arg.id != null) {
-                arg.id
-            } else {
-                randDigit("bbcode", 10000)
-            }
-        arg.argsId = argsId
-        return arg
-    }
-
-    private fun randDigit(p: String, l: Int): String {
-        return p + floor(Math.random() * l)
-    }
-
-    private fun getRealDice(arg: DiceData?, content: String): String {
-        if (arg == null) {
             return content
         }
-        val reg = "\\[dice].+?\\[/dice]"
-        var sum = 0
-        var txt = content
-        val pattern = Pattern.compile(reg)
-        var matcher = pattern.matcher(content)
-        if (!matcher.find()) {
+        if (!DICE_TAG_REGEX.containsMatchIn(content)) {
             return content
         }
-        do {
-            val diceStr = StringBuilder()
-            val group = matcher.group(0)?.replace("[dice]", "")?.replace("[/dice]", "")
-            val newGroup = "+$group"
-            val rx = StringBuilder()
-            for (str in newGroup.split("\\+".toRegex()).dropLastWhile { it.isEmpty() }
-                .toTypedArray()) {
-                if (str.isNotEmpty()) {
-                    val sstrs = str.split("d")
-                    var num: Int
-                    var covers: Int
-                    if (sstrs.size > 1) {
-                        num = if (sstrs[0].isNotEmpty()) {
-                            sstrs[0].toIntOrNull() ?: 1
-                        } else {
-                            1
+        val roller = DiceRoller(
+            authorId = htmlData.uid?.toIntOrNull() ?: 0,
+            tid = htmlData.tid?.toIntOrNull() ?: 0,
+            pid = htmlData.pid?.toIntOrNull() ?: 0,
+        )
+        return DICE_TAG_REGEX.replace(content) { match ->
+            roller.roll(match.groupValues[1]).toHtml()
+        }
+    }
+
+    companion object {
+        private const val MAX_DICE_COUNT = 10
+        private const val MAX_DICE_FACES = 100000
+        private const val DEFAULT_FALLBACK_SEED = 2110032.0
+        private val DICE_TAG_REGEX = Regex("(?is)\\[dice](.+?)\\[/dice]")
+
+        internal fun splitSignedTerms(expr: String): List<Pair<Int, String>> {
+            val result = mutableListOf<Pair<Int, String>>()
+            var sign = 1
+            val current = StringBuilder()
+            for (ch in expr) {
+                when {
+                    ch.isWhitespace() -> Unit
+                    ch == '+' || ch == '-' -> {
+                        if (current.isNotEmpty()) {
+                            result.add(sign to current.toString())
+                            current.clear()
                         }
-                        covers = sstrs[1].toIntOrNull() ?: 0
-                        if (num > 10 || covers > 100000) {
-                            sum = -1
-                            diceStr.append("+OUT OF LIMIT")
-                        }
-                        for (j in 0 until num) {
-                            val argsId = "postcomment__510458140"
-                            arg.argsId = argsId
-                            val a: Double = rnd(arg)
-                            val rand = floor(a * covers) + 1
-                            rx.append("+d").append(covers).append("(").append(Math.round(rand))
-                                .append(")")
-                            if (sum != -1) {
-                                sum += rand.toInt()
-                            }
-                        }
-                    } else {
-                        covers = sstrs[0].trim().toIntOrNull() ?: 0
-                        sum += covers
-                        rx.append("+").append(covers)
+                        sign = if (ch == '+') 1 else -1
                     }
+                    else -> current.append(ch)
                 }
             }
-            diceStr.append("<p><b>ROLL:").append(group).append("</b>=").append(rx.substring(1))
-                .append("=<b>").append(sum).append("</b></p>")
-            sum = 0
-            txt = txt.replaceFirst(reg.toRegex(), diceStr.toString())
-            matcher = pattern.matcher(txt)
-        } while (matcher.find())
-        return txt
-    }
-
-    private fun rnd(arg: DiceData): Double {
-        var seed: Double = arg.seed
-        if (arg.argsId != null) {
-            if (arg.rndSeed == 0.0) {
-                arg.rndSeed = (
-                        (arg.authorId + arg.tid + arg.pid +
-                                (if (arg.tid > 10246184 || arg.pid > 200188932) arg.seedOffset else 0)).toDouble()
-                        )
-                if (arg.rndSeed == 0.0) arg.rndSeed = floor(Math.random() * 10000)
+            if (current.isNotEmpty()) {
+                result.add(sign to current.toString())
             }
-            arg.rndSeed = ((arg.rndSeed * 9301 + 49297) % 233280)
-            return arg.rndSeed / 233280.0
+            return result
         }
-        seed = (seed * 9301 + 49297) % 233280
-        arg.seed = seed
-        return seed / 233280.0
     }
-
 }

@@ -34,6 +34,9 @@ class HtmlData(var rawData: String?) : Cloneable {
 
     var signature: String? = null
 
+    /** 当前是否正在解码签名档正文；为 true 时图片解码器仅放行签名白名单内的外链图 */
+    var isSignatureContent: Boolean = false
+
     var nGAHost: String? = null
 
     var commentList: MutableList<CommentData?>? = null

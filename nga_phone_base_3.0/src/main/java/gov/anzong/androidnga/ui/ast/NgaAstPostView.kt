@@ -128,6 +128,9 @@ class NgaAstPostView @JvmOverloads constructor(
                             textStyle = contentStyle,
                             baseFontPx = contentSize.value,
                             emoticonSize = emoticonSize,
+                            authorId = post.authorId,
+                            tid = post.tid,
+                            pid = post.pid,
                         )
 
                         CommentsBlock(post.comments, contentStyle)
@@ -156,6 +159,10 @@ class NgaAstPostView @JvmOverloads constructor(
                                     textStyle = signatureStyle,
                                     baseFontPx = signatureSize,
                                     emoticonSize = emoticonSize,
+                                    authorId = post.authorId,
+                                    tid = post.tid,
+                                    pid = post.pid,
+                                    isSignature = true,
                                 )
                             }
                         }

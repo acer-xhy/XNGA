@@ -195,7 +195,7 @@ public class ForumEmoticonDecoder implements IForumDecoder {
     public String decode(String content, HtmlData htmlData) {
         int size = htmlData != null ? htmlData.getEmotionSize() : 0;
         String style = size > 0 ? " style='width:" + size + "px;height:auto'" : "";
-        Pattern pattern = StringUtils.getPattern("\\[s:(.*?):(.*?)]");
+        Pattern pattern = StringUtils.getPattern("\\[s:([^:\\[\\]]+):([^\\[\\]]+)]");
         Matcher matcher = pattern.matcher(content);
         while (matcher.find()) {
             String matched = matcher.group(0);
@@ -205,6 +205,9 @@ public class ForumEmoticonDecoder implements IForumDecoder {
                 continue;
             }
             String image = sEmotionTable.get(category, emoticon);
+            if (image == null) {
+                continue;
+            }
             String html;
             if (category.contains("ac") || category.contains("a2")) {
                 html = String.format(HTML_EMOTICON_ACNIANG, category, image, style);

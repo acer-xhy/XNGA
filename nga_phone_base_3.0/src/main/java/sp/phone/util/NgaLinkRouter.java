@@ -40,6 +40,8 @@ public final class NgaLinkRouter {
 
     private static final String NGA_USER_PROFILE = "/nuke.php?func=ucp&username=";
 
+    private static final String NGA_USER_PROFILE_UID = "/nuke.php?func=ucp&uid=";
+
     private static final String NGA_USER_PROFILE_END = "&";
 
     private static final String BILIBILI_PACKAGE = "tv.danmaku.bili";
@@ -58,6 +60,8 @@ public final class NgaLinkRouter {
 
     private static String[] sProfileStart;
 
+    private static String[] sProfileUidStart;
+
     private NgaLinkRouter() {
     }
 
@@ -70,10 +74,12 @@ public final class NgaLinkRouter {
         sReadPrefix = new String[domains.length];
         sThreadPrefix = new String[domains.length];
         sProfileStart = new String[domains.length];
+        sProfileUidStart = new String[domains.length];
         for (int i = 0; i < domains.length; i++) {
             sReadPrefix[i] = domains[i] + NGA_READ;
             sThreadPrefix[i] = domains[i] + NGA_THREAD;
             sProfileStart[i] = domains[i] + NGA_USER_PROFILE;
+            sProfileUidStart[i] = domains[i] + NGA_USER_PROFILE_UID;
         }
     }
 
@@ -201,6 +207,22 @@ public final class NgaLinkRouter {
                 Router.build(ARouterConstants.ACTIVITY_PROFILE)
                         .withString("mode", "username")
                         .withString("username", data)
+                        .navigation(context);
+            }
+            return true;
+        }
+        for (String start : sProfileUidStart) {
+            if (!url.contains(start)) {
+                continue;
+            }
+            String uid = StringUtils.getStringBetween(url, 0, start, NGA_USER_PROFILE_END).result;
+            if (uid != null) {
+                uid = uid.trim();
+            }
+            if (uid != null && !uid.isEmpty()) {
+                Router.build(ARouterConstants.ACTIVITY_PROFILE)
+                        .withString("mode", "uid")
+                        .withString("uid", uid)
                         .navigation(context);
             }
             return true;
