@@ -246,6 +246,9 @@
     <string name="wenzichuli">字体美化</string>
     <string name="bold">加粗</string>
     <string name="anony">匿名</string>
+    <string name="anonymous_posts_title">匿名用户「%1$s」</string>
+    <string name="anonymous_posts_banner">服务端不支持查询匿名用户，以下仅显示本帖本地缓存中的发言</string>
+    <string name="anonymous_posts_empty">本地缓存里还没有这位匿名用户的发言</string>
     <string name="withcontent">包括正文</string>
     <string name="avataradd">头像地址</string>
     <string name="avatarpreview">头像预览</string>

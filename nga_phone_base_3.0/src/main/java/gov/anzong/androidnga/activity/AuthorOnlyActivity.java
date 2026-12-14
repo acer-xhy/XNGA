@@ -7,8 +7,11 @@ import sp.phone.param.ArticleListParam;
 import sp.phone.param.ParamKey;
 
 /**
- * 只看某人 / 只看楼主：独立页面，完全走网络数据，不读不写帖子缓存库。
- * 复用 {@link ArticleListActivity} 的详情页骨架，靠 authorId 走服务端过滤。
+ * 「只看某人 / 只看楼主」和「匿名用户缓存发言」共用的独立页面。
+ *
+ * 普通作者视图完全走网络，靠 authorId 走服务端过滤、不读不写帖子缓存；
+ * 匿名用户没有服务端查询入口，改成本地缓存视图（{@link ArticleListParam#localAnonymous}），
+ * 按本帖 + 匿名显示名过滤，页面骨架与普通作者视图完全一致。
  */
 public class AuthorOnlyActivity extends ArticleListActivity {
 

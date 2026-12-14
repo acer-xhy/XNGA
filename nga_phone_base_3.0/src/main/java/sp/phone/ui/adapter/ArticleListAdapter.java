@@ -57,6 +57,7 @@ import sp.phone.theme.ThemeManager;
 import sp.phone.ui.fragment.dialog.AvatarDialogFragment;
 import sp.phone.ui.fragment.dialog.BaseDialogFragment;
 import sp.phone.util.ActivityUtils;
+import sp.phone.util.AnonymousPostsViewer;
 import sp.phone.util.FunctionUtils;
 import sp.phone.util.ImageUtils;
 import sp.phone.util.LikeScoreUtils;
@@ -77,9 +78,15 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
     /** 查看缓存帖子时不允许点赞、回复等写操作 */
     public static final String CACHE_MODE_TIP = "当前是查看缓存模式，不支持交互";
 
+    /** 匿名本地过滤页内再点昵称/头像时的提示，避免重复叠一层相同页面 */
+    public static final String ANONYMOUS_VIEWER_TIP = "当前已经是这位匿名用户的缓存发言";
+
     private Context mContext;
 
     private boolean mReadOnly;
+
+    /** 当前列表是否为「某个匿名用户的本地缓存」视图 */
+    private boolean mAnonymousViewerMode;
 
     private FragmentManager mFragmentManager;
 
@@ -231,7 +238,11 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
             ThreadPostInfo row = (ThreadPostInfo) view.getTag();
 
             if (row.isAnonymous) {
-                ActivityUtils.showToast("这白痴匿名了,神马都看不到");
+                if (mAnonymousViewerMode) {
+                    ActivityUtils.showToast(ANONYMOUS_VIEWER_TIP);
+                    return;
+                }
+                AnonymousPostsViewer.open(row.tid, row.author);
             } else if (row.author != null){
                 Router.build(ARouterConstants.ACTIVITY_PROFILE)
                         .withString("mode", "uid")
@@ -246,7 +257,12 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         public void onClick(View view) {
             ThreadPostInfo row = (ThreadPostInfo) view.getTag();
             if (row.isAnonymous) {
-                ActivityUtils.showToast("这白痴匿名了,神马都看不到");
+                if (mAnonymousViewerMode) {
+                    ActivityUtils.showToast(ANONYMOUS_VIEWER_TIP);
+                    return;
+                }
+                // 匿名头像本来就没有可看的内容，和点昵称一样打开本地缓存帖子页
+                AnonymousPostsViewer.open(row.tid, row.author);
             } else {
                 Bundle bundle = new Bundle();
                 bundle.putString("name", row.author);
@@ -564,6 +580,11 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         mReadOnly = readOnly;
     }
 
+    /** 当前列表是某个匿名用户的本地过滤视图；昵称/头像入口不应再叠一层相同页面 */
+    public void setAnonymousViewerMode(boolean anonymousViewerMode) {
+        mAnonymousViewerMode = anonymousViewerMode;
+    }
+
     @Override
     public int getItemViewType(int position) {
         ThreadPostInfo row = mData.postInfoList.get(position);
@@ -834,10 +855,24 @@ public class ArticleListAdapter extends RecyclerView.Adapter<ArticleListAdapter.
         holder.scoreTv.setText(MessageFormat.format("{0}", row.score));
 
         holder.detailTv.setText(String.format("级别：%s   威望：%s   发帖：%s",
-                postInfo.memberGroup, formatReputation(postInfo.reputation),
+                formatMemberGroup(postInfo.memberGroup), formatReputation(postInfo.reputation),
                 formatPostCount(postInfo.postCount)));
         bindCacheState(holder, row);
 
+    }
+
+    /**
+     * 楼层资料里的用户组。
+     *
+     * 匿名楼在 {@code __U} 里只带 username / memberid，服务端不给用户组，
+     * 直接交给 {@code %s} 会打出字面量 "null"；缓存里也可能存过这个字面量。
+     */
+    private static String formatMemberGroup(String memberGroup) {
+        if (memberGroup == null) {
+            return "未知";
+        }
+        String trimmed = memberGroup.trim();
+        return trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed) ? "未知" : memberGroup;
     }
 
     /**

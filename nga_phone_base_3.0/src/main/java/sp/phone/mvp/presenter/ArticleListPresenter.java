@@ -419,14 +419,18 @@ public class ArticleListPresenter extends BasePresenter<ArticleListFragment, Art
 
     @Override
     public void loadCachePage() {
-
+        if (mRequestParam != null && mRequestParam.loadCache) {
+            // 缓存读取同样是「这一页的一次加载」，结果回来要经过 mDataCallBack 的
+            // RequestSession 校验；这里不 begin 的话，isCurrent() 对「从未 begin」一律返回
+            // false，整页会被当成切号后的旧结果静默丢掉（此前「我的缓存 → 先看本地」空白的根因）。
+            beginRequestSession();
+            mBaseModel.loadCachePage(mRequestParam, mDataCallBack);
+        }
     }
 
     @Override
     public void onViewCreated() {
-        if (mRequestParam != null && mRequestParam.loadCache) {
-            mBaseModel.loadCachePage(mRequestParam, mDataCallBack);
-        }
+        loadCachePage();
     }
 
     /**

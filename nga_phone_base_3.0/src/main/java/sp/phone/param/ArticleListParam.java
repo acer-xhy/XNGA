@@ -3,6 +3,8 @@ package sp.phone.param;
 import android.os.Parcel;
 import android.os.Parcelable;
 
+import java.util.Objects;
+
 /**
  * Created by Justwen on 2017/7/9.
  */
@@ -27,6 +29,19 @@ public class ArticleListParam implements Parcelable, Cloneable {
 
     public boolean loadCache;
 
+    /**
+     * 「匿名用户」的本地缓存视图。
+     *
+     * 服务端没有匿名用户查询入口，不能像普通作者页那样按 authorid 走网络；
+     * 置 true 后 authorId 固定为 -1（匿名楼的真实 authorId 也是 -1），
+     * 由 [sp.phone.mvp.model.ArticleListModel] 改读本地缓存，并按
+     * {@link #anonymousAuthor} 过滤。不要和普通 authorId 过滤混用。
+     */
+    public boolean localAnonymous;
+
+    /** 匿名楼层在界面上显示的六字名；只在 {@link #localAnonymous} 为 true 时有意义 */
+    public String anonymousAuthor;
+
     public ArticleListParam() {
 
     }
@@ -41,6 +56,8 @@ public class ArticleListParam implements Parcelable, Cloneable {
         content = in.readString();
         topicInfo = in.readString();
         loadCache = in.readInt() == 1;
+        localAnonymous = in.readInt() == 1;
+        anonymousAuthor = in.readString();
     }
 
     @Override
@@ -54,6 +71,8 @@ public class ArticleListParam implements Parcelable, Cloneable {
         dest.writeString(content);
         dest.writeString(topicInfo);
         dest.writeInt(loadCache ? 1 : 0);
+        dest.writeInt(localAnonymous ? 1 : 0);
+        dest.writeString(anonymousAuthor);
     }
 
     @Override
@@ -90,6 +109,11 @@ public class ArticleListParam implements Parcelable, Cloneable {
         return authorId != 0;
     }
 
+    /** 本帖某个匿名用户的本地缓存视图；必须同时满足开关与显示名，避免空名字匹配到别的楼 */
+    public boolean isAnonymousLocal() {
+        return localAnonymous && anonymousAuthor != null && !anonymousAuthor.isEmpty();
+    }
+
     @Override
     public boolean equals(Object obj) {
         if (obj instanceof ArticleListParam) {
@@ -98,10 +122,18 @@ public class ArticleListParam implements Parcelable, Cloneable {
                     && authorId == ((ArticleListParam) obj).authorId
                     && page == ((ArticleListParam) obj).page
                     && content == ((ArticleListParam) obj).content
-                    && searchPost == ((ArticleListParam) obj).searchPost;
+                    && searchPost == ((ArticleListParam) obj).searchPost
+                    && localAnonymous == ((ArticleListParam) obj).localAnonymous
+                    && Objects.equals(anonymousAuthor, ((ArticleListParam) obj).anonymousAuthor);
         } else {
             return false;
         }
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(pid, tid, authorId, page, content, searchPost,
+                localAnonymous, anonymousAuthor);
     }
 
     @Override

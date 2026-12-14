@@ -7,7 +7,8 @@ import androidx.room.Entity
  * 一页帖子的元信息。
  *
  * 主键是 uid + [tid] + [page]，就是「某个账号缓存的整帖第 page 页」。
- * 只看某人 / 只看楼主是独立页面、完全走网络，不读不写这张表。
+ * 普通作者页（只看某人 / 只看楼主）完全走网络，不读本表；匿名用户的本地过滤视图
+ * 只读本表的 [attachHost] 元信息来补附件域名，不读写整页楼层内容。
  */
 @Entity(tableName = "cache_page", primaryKeys = ["uid", "tid", "page"])
 data class CachePageEntity(

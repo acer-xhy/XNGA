@@ -46,6 +46,7 @@ import sp.phone.ui.adapter.ArticleListAdapter;
 import sp.phone.ui.fragment.dialog.BaseDialogFragment;
 import sp.phone.ui.fragment.dialog.PostCommentDialogFragment;
 import sp.phone.util.ActivityUtils;
+import sp.phone.util.AnonymousPostsViewer;
 import sp.phone.util.FunctionUtils;
 import gov.anzong.androidnga.base.util.ThreadUtils;
 import gov.anzong.androidnga.common.util.NLog;
@@ -193,10 +194,20 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
             } else if (itemId == R.id.menu_ban_this_one) {
                 mPresenter.banThisSB(row);
             } else if (itemId == R.id.menu_show_this_person_only) {
-                if (row.authorId <= 0) {
-                    // 匿名楼的 authorId 是 -1，按它过滤会把所有匿名用户混在一起
-                    ActivityUtils.showToast("匿名楼层不支持只看此人");
+                if (row.isAnonymous) {
+                    // 服务端不提供匿名用户查询：改为打开「本帖 + 匿名显示名」的本地缓存帖子页
+                    if (isAnonymousLocal()) {
+                        ActivityUtils.showToast(ArticleListAdapter.ANONYMOUS_VIEWER_TIP);
+                        return true;
+                    }
+                    AnonymousPostsViewer.open(tid, row.author);
+                    // 已发起页面跳转，按未消费返回；吐司分支返回 true
                     return false;
+                }
+                if (row.authorId <= 0) {
+                    // 非匿名但作者 id 缺失：不能按作者过滤，否则会把无关楼层混在一起
+                    ActivityUtils.showToast("作者信息缺失，暂不支持只看此人");
+                    return true;
                 }
                 Router.build(gov.anzong.androidnga.arouter.ARouterConstants.ACTIVITY_AUTHOR_ONLY)
                         .withInt(ParamKey.KEY_TID, tid)
@@ -435,6 +446,7 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         ((BaseActivity) getActivity()).setupToolbar();
         mArticleAdapter = new ArticleListAdapter(getContext(),getActivity().getSupportFragmentManager());
         mArticleAdapter.setReadOnly(isCacheMode());
+        mArticleAdapter.setAnonymousViewerMode(isAnonymousLocal());
         mArticleAdapter.setSupportListener(mSupportListener);
         mArticleAdapter.setOpposeListener(mOpposeListener);
         mArticleAdapter.setMenuTogglerListener(mMenuTogglerListener);
@@ -442,6 +454,14 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         mListView.setItemViewCacheSize(20);
         mListView.setAdapter(mArticleAdapter);
         mListView.setEmptyView(view.findViewById(R.id.empty_view));
+        if (isAnonymousLocal()) {
+            // 只读本地缓存，下拉刷新没有数据源可拉；空态文案也要说明是「缓存里没有」而不是整帖没有
+            mSwipeRefreshLayout.setEnabled(false);
+            TextView emptyView = view.findViewById(R.id.tv_empty);
+            if (emptyView != null) {
+                emptyView.setText(R.string.anonymous_posts_empty);
+            }
+        }
         if (PhoneConfiguration.getInstance().useSolidColorBackground()) {
             mListView.addItemDecoration(new DividerItemDecoration(view.getContext(), DividerItemDecoration.VERTICAL));
         }
@@ -487,7 +507,13 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
     }
 
     public void loadPage() {
-        mPresenter.loadPage(mRequestParam);
+        if (isAnonymousLocal()) {
+            // 匿名视图只有本地缓存这一个数据源；刷新必须重新读库，
+            // 不能落到 loadPage 的网络路径上（否则会发出 authorid=-1 的请求）
+            mPresenter.loadCachePage();
+        } else {
+            mPresenter.loadPage(mRequestParam);
+        }
     }
 
     /**
@@ -567,6 +593,11 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         return mRequestParam != null && mRequestParam.authorId != 0;
     }
 
+    /** 匿名用户的本地缓存视图：沿用作者页骨架，但楼层号保留原帖真实值、不按作者序号重排 */
+    private boolean isAnonymousLocal() {
+        return mRequestParam != null && mRequestParam.isAnonymousLocal();
+    }
+
     /** 会向服务端写数据或改动账号 / 屏蔽状态的操作：缓存模式下统一拦下，只读的菜单项（签名、只看此人）照常可用 */
     private boolean isWriteAction(int itemId) {
         return itemId == R.id.menu_edit
@@ -598,9 +629,10 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
                     viewModel.setThreadAuthorId(data.postInfoList.get(0).authorId);
                 }
             }
-            if (isAuthorFiltered()) {
+            if (isAuthorFiltered() && !isAnonymousLocal()) {
                 // 作者视图的服务端 lou 是「作者发言序号」，每页都从 0 重新开始；
-                // 这里按全局顺序重排成 (page-1)*20+i，和 NGA 网页作者页的连续楼层号一致
+                // 这里按全局顺序重排成 (page-1)*20+i，和 NGA 网页作者页的连续楼层号一致。
+                // 匿名本地视图的数据直接取自 cache_post，lou 本来就是原帖真实楼层号，不能重排。
                 int base = (mRequestParam.page - 1) * 20;
                 for (int i = 0; i < data.postInfoList.size(); i++) {
                     data.postInfoList.get(i).lou = base + i;
@@ -616,7 +648,8 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
         }
 
         mThreadInfo = data;
-        if (mLoadingView != null && mLoadingView.isShown()) {
+        boolean empty = data == null || data.postInfoList == null || data.postInfoList.isEmpty();
+        if (mLoadingView != null && mLoadingView.isShown() && !empty) {
             // 缓存先上屏时先别撤 loading：等第一屏正文真正画出内容再撤。
             // 正文有两条渲染路径：原生楼层靠 NgaAstPostView 的首次绘制回调，
             // WebView 楼层靠 onPageCommitVisible，两条都会经过 Adapter 转到这个回调上。
@@ -634,6 +667,10 @@ public class ArticleListFragment extends BaseMvpFragment<ArticleListPresenter> i
             mListView.postDelayed(mRevealOnFirstFrame, REVEAL_TIMEOUT_MS);
         }
         mArticleAdapter.setData(data);
+        if (empty && mLoadingView != null && mLoadingView.isShown()) {
+            // 空列表不会绑定任何 item，首帧回调永远不会来，直接撤遮罩露出空态
+            hideLoadingView();
+        }
         PerfTrace.INSTANCE.mark("setData.end", mRequestParam.tid, mRequestParam.page, "");
         restoreProgressIfNeeded();
         applyLocateFloorIfReady();

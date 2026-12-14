@@ -71,9 +71,16 @@ public class ArticleListActivity extends BaseActivity {
         if (param != null) {
             // 外部应用可以直接 startActivity 并塞 extras，这里只留合法范围：
             // page 越界会导致一次超大请求，负数 id 没有意义。
+            // 匿名本地视图的 authorId 故意留 -1（匿名楼的真实 id 也是 -1），
+            // 但必须把关键字段归一化，避免外部构造出 loadCache=false、authorId=-999 的混合态。
             param.tid = ParamGuard.nonNegative(param.tid);
             param.pid = ParamGuard.nonNegative(param.pid);
-            param.authorId = ParamGuard.nonNegative(param.authorId);
+            if (param.isAnonymousLocal()) {
+                param.authorId = -1;
+                param.loadCache = true;
+            } else {
+                param.authorId = ParamGuard.nonNegative(param.authorId);
+            }
             param.page = ParamGuard.page(param.page);
         }
         return param;

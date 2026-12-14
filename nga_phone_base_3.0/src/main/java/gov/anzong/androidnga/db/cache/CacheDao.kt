@@ -92,6 +92,22 @@ interface CacheDao {
     @Query("SELECT * FROM cache_post WHERE uid = :uid AND tid = :tid AND pid IN (:pids)")
     fun loadPostsByPid(uid: String, tid: Int, pids: List<Int>): List<CachePostEntity>
 
+    /**
+     * 某帖里某个匿名用户的已缓存楼层（按页、按楼层升序）。
+     *
+     * 匿名楼在服务端没有可查询的 uid（authorId 恒为 -1），服务端也不提供匿名用户查询，
+     * 只能拿界面上显示的六字匿名名匹配。匿名名是客户端把 `#anony_<32 位 hex>` 按固定字库
+     * 算出来的（见 `ThreadParseUtils.parseAnonymousName`），同一帖内同一人保持不变、换帖会换名，
+     * 所以必须带 tid：跨帖同名的两行不能当成同一个人。
+     *
+     * 只查本地已缓存楼层，不补网络；没缓存过的页里这个人的发言不会出现在结果里。
+     */
+    @Query(
+        "SELECT * FROM cache_post WHERE uid = :uid AND tid = :tid " +
+                "AND isAnonymous = 1 AND author = :author ORDER BY page ASC, lou ASC"
+    )
+    fun loadAnonymousPosts(uid: String, tid: Int, author: String): List<CachePostEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertTopic(topic: CacheTopicEntity)
 

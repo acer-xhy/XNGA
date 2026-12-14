@@ -145,6 +145,13 @@ public class ArticleTabFragment extends BaseRxFragment {
     public void onViewCreated(View view, @Nullable Bundle savedInstanceState) {
         mViewPager = view.findViewById(R.id.pager);
         mPageStrip = view.findViewById(R.id.page_strip);
+        if (mRequestParam != null && mRequestParam.isAnonymousLocal()) {
+            // 两种页码布局都应有这个提示条；即使以后新增布局变体漏加，也不能因此崩溃
+            View anonymousHint = view.findViewById(R.id.tv_anonymous_hint);
+            if (anonymousHint != null) {
+                anonymousHint.setVisibility(View.VISIBLE);
+            }
+        }
         // 点页码切页：邻页用滑动动画，跨很多页直接跳（平滑滚几千页会让 ViewPager 一页页穿过去）
         mPageStrip.setOnPageClickListener(this::onPageStripClick);
         // 双击页码栏：把当前页拉回本页顶端（长帖翻到半截时不用再一路往上划）
@@ -564,7 +571,9 @@ public class ArticleTabFragment extends BaseRxFragment {
         } else {
             builder.append("tid=").append(mRequestParam.tid);
         }
-        if (mRequestParam.authorId != 0) {
+        // 匿名本地视图的 authorId 是 -1 哨兵，不是可访问的论坛作者；分享/复制/内置浏览器
+        // 只能拼原帖地址，不能带 authorid=-1
+        if (mRequestParam.authorId > 0) {
             builder.append("&authorid=").append(mRequestParam.authorId);
         }
         return builder.toString();
@@ -585,15 +594,8 @@ public class ArticleTabFragment extends BaseRxFragment {
         if (!TextUtils.isEmpty(getActivity().getTitle())) {
             builder.append("《").append(getActivity().getTitle()).append("》 - 艾泽拉斯国家地理论坛，地址：");
         }
-        builder.append(Utils.getNGAHost()).append("read.php?");
-        if (mRequestParam.pid != 0) {
-            builder.append("pid=").append(mRequestParam.pid).append(" (分享自NGA安卓客户端开源版)");
-        } else {
-            builder.append("tid=").append(mRequestParam.tid).append(" (分享自NGA安卓客户端开源版)");
-        }
-        if (mRequestParam.authorId != 0) {
-            builder.append("&authorid=").append(mRequestParam.authorId);
-        }
+        builder.append(getCurrentUrl());
+        builder.append(" (分享自NGA安卓客户端开源版)");
         ShareUtils.INSTANCE.shareText(getContext(), title, builder.toString());
     }
 

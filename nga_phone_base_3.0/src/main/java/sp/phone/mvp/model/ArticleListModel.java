@@ -11,12 +11,19 @@ import com.trello.rxlifecycle3.android.FragmentEvent;
 import org.apache.commons.io.FileUtils;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import gov.anzong.androidnga.base.util.ContextUtils;
 import gov.anzong.androidnga.db.cache.ArticleBrowseStore;
+import gov.anzong.androidnga.db.cache.CacheDao;
+import gov.anzong.androidnga.db.cache.CacheDatabase;
+import gov.anzong.androidnga.db.cache.CacheEntityMapper;
+import gov.anzong.androidnga.db.cache.CachePageEntity;
+import gov.anzong.androidnga.db.cache.CachePostEntity;
+import gov.anzong.androidnga.db.cache.CacheTopicEntity;
 import gov.anzong.androidnga.db.cache.PerfTrace;
 import gov.anzong.androidnga.http.OnHttpCallBack;
 import gov.anzong.androidnga.service.HtmlConfigService;
@@ -27,7 +34,9 @@ import io.reactivex.annotations.NonNull;
 import io.reactivex.functions.Function;
 import io.reactivex.schedulers.Schedulers;
 
+import com.client.androidnga.core.data.model.ThreadBasicInfo;
 import com.client.androidnga.core.data.model.ThreadInfo;
+import com.client.androidnga.core.data.model.ThreadPageInfo;
 import com.client.androidnga.core.data.model.ThreadPostInfo;
 import com.justwen.androidnga.base.network.retrofit.RetrofitHelper;
 import com.justwen.androidnga.base.network.retrofit.RetrofitService;
@@ -37,6 +46,7 @@ import sp.phone.param.ArticleListParam;
 import sp.phone.rxjava.BaseSubscriber;
 import gov.anzong.androidnga.common.util.NLog;
 import gov.anzong.androidnga.account.AccountDataScope;
+import sp.phone.view.PageStripMetrics;
 
 /**
  * 加载帖子内容
@@ -454,6 +464,10 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
 
     @Override
     public void loadCachePage(ArticleListParam param, OnHttpCallBack<ThreadInfo> callBack) {
+        if (param.isAnonymousLocal()) {
+            loadAnonymousCachePage(param, callBack);
+            return;
+        }
         loadCachePageTimed(param, new OnHttpCallBack<ArticleBrowseStore.CachedPage>() {
             @Override
             public void onError(String text) {
@@ -467,9 +481,86 @@ public class ArticleListModel extends BaseModel implements ArticleListContract.M
 
             @Override
             public void onSuccess(ArticleBrowseStore.CachedPage data) {
-                callBack.onSuccess(data.getInfo());
+                ThreadInfo info = data.getInfo();
+                // 读库不经过解析层：先补内存池里已有的跨页引用，再交给上层。
+                ThreadInfoParse.restoreQuotes(info, new HtmlConfigService());
+                callBack.onSuccess(info);
             }
         });
+    }
+
+    /**
+     * 匿名用户的本地缓存视图：按「本帖 + 匿名显示名」取出全部已缓存楼层，
+     * 再按 20 条/页切片成标准 {@link ThreadInfo} 页面，交给普通帖子页渲染。
+     *
+     * 这里不读整页楼内容：匿名楼的 authorId 恒为 -1，整页里会混进别的匿名用户；
+     * 只为补附件域名单独读 cache_page 的 attachHost 元信息。
+     * 也不发网络：服务端没有匿名用户查询入口。
+     *
+     * totalRows 是「过滤后的缓存条数」而不是帖子总楼数，只用于算这个视图的页数；
+     * 不落库、不参与「哪些楼被删」的判定，所以 rowsTrusted / rowsExact 都留 false。
+     */
+    private void loadAnonymousCachePage(ArticleListParam param, OnHttpCallBack<ThreadInfo> callBack) {
+        Observable.create((ObservableOnSubscribe<ThreadInfo>) emitter -> {
+            String uid = AccountDataScope.INSTANCE.currentUid();
+            CacheDao dao = CacheDatabase.getInstance().cacheDao();
+            List<CachePostEntity> all =
+                    dao.loadAnonymousPosts(uid, param.tid, param.anonymousAuthor);
+            CacheTopicEntity topic = dao.loadTopic(uid, param.tid);
+            CachePageEntity firstPage = null;
+            if (!all.isEmpty()) {
+                firstPage = dao.loadPage(uid, param.tid, all.get(0).getPage());
+            }
+
+            int pageSize = PageStripMetrics.PAGE_SIZE;
+            int from = Math.max(0, (param.page - 1) * pageSize);
+            int to = Math.min(from + pageSize, all.size());
+
+            ThreadInfo info = new ThreadInfo();
+            info.pageInfo = topic != null
+                    ? CacheEntityMapper.INSTANCE.toPageInfo(topic)
+                    : fallbackAnonymousPageInfo(param);
+            info.postInfoList = new ArrayList<>(Math.max(0, to - from));
+            for (int i = from; i < to; i++) {
+                info.postInfoList.add(CacheEntityMapper.INSTANCE.toPostInfo(all.get(i)));
+            }
+            info.totalRows = all.size();
+            info.returnedRows = info.postInfoList.size();
+            info.pageCapacity = pageSize;
+            info.rowsTrusted = false;
+            info.rowsExact = false;
+            ThreadBasicInfo basicInfo = new ThreadBasicInfo();
+            basicInfo.attachHost = firstPage == null ? null : firstPage.getAttachHost();
+            info.basicInfo = basicInfo;
+
+            // 匿名切片同样是缓存直出，未展开的跨页引用要在 IO 线程补一遍再交给 UI。
+            ThreadInfoParse.restoreQuotes(info, new HtmlConfigService());
+            emitter.onNext(info);
+            emitter.onComplete();
+        }).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
+                .subscribe(new BaseSubscriber<ThreadInfo>() {
+                    @Override
+                    public void onNext(ThreadInfo info) {
+                        callBack.onSuccess(info);
+                    }
+
+                    @Override
+                    public void onError(Throwable throwable) {
+                        NLog.e(TAG, "load anonymous cache failed: " + throwable.getMessage());
+                        callBack.onError("读取本地缓存失败！");
+                    }
+                });
+    }
+
+    /** 库里连帖子级信息都没有时的兜底：只保证标题栏有内容，不伪造作者身份 */
+    private ThreadPageInfo fallbackAnonymousPageInfo(ArticleListParam param) {
+        ThreadPageInfo pageInfo = new ThreadPageInfo();
+        pageInfo.setTid(param.tid);
+        pageInfo.setPage(param.page);
+        pageInfo.setSubject(param.title);
+        pageInfo.setAnonymity(true);
+        // authorId / authorid 都留 0：这是过滤视图，不是帖子真实楼主
+        return pageInfo;
     }
 
     /**
